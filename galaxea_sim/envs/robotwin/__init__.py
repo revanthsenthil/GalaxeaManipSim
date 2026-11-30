@@ -665,8 +665,13 @@ for _prefix, _robot_class, _init_qpos in [
         max_episode_steps=1200,
     )
 
+# Kitting: the same arms, but the R1 Pro stands with straight legs and leans 20 deg forward at the hips instead of
+# upstream's crouch. From the crouch its scripted kits failed 145 of 240 attempts over 3 seeds, standing 60 of 152,
+# and its hands reach the table from above more often (a choice for the sim, no real R1 Pro torso data was available).
+R1PRO_KITTING_INIT_QPOS = [0.0, 0.0, -0.349, 0.0] + R1PRO_G05_INIT_QPOS[4:]
+
 for _prefix, _robot_class, _init_qpos in [
-    ("R1Pro", R1ProRobot, R1PRO_G05_INIT_QPOS),
+    ("R1Pro", R1ProRobot, R1PRO_KITTING_INIT_QPOS),
     ("R1Lite", R1LiteRobot, R1LITE_INIT_QPOS),
 ]:
     gym.register(

@@ -8,8 +8,9 @@ dict(scene=i), seed=s) loads layout s of scene i from kitting_layouts.json and s
 Those layouts are shared by the R1 Lite and R1 Pro (positions relative to the robot base), and each passes, for both
 robots: the container's footprint and every object, base and top, are in the head camera image, an arm can reach
 every object's mid-height and a drop point above the container (fingers straight down or tilted 30/45 deg), and
-nothing overlaps. python -m galaxea_sim.envs.robotwin.kitting [scene ...] regenerates the file (or just
-those scenes).
+nothing overlaps. The file was generated with the R1 Pro crouched. Standing (its kitting pose since 2026-11-29), a
+few items fail this check, which only tries the tilts above, but the scripted collector still reaches them.
+python -m galaxea_sim.envs.robotwin.kitting [scene ...] regenerates the file (or just those scenes).
 
 Objects can be packed in any order. `target` (an object index) picks the object the language instruction asks for.
 By default it is the first object not yet in the container.

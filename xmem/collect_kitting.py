@@ -20,11 +20,13 @@ Writes to --out (default datasets/<Robot>Kitting-v0/<policy>), in upstream's lay
                           each placement (object, first and last step, attempts it took)
   failed/                 every failed attempt, the same per-step data (its row 0 is the state it began from),
                           g05_inputs/ alongside, and failed/meta_info.json: scene, layout, the demo it belongs to (null
-                          if the layout was dropped), object, attempt number, and the demo step it branched off at
+                          if the layout was dropped), object, attempt number, the demo step it branched off at, and
+                          where it ended ("max steps", or the scripted stage it stopped at)
 Play back or resume at step t: env.unwrapped.restore(reset_info, object_dict[t], sim_state[t],
 upper_body_action_dict[t]) (see xmem/replay_kitting.py).
 
 Usage: python xmem/collect_kitting.py --robot r1lite|r1pro [--policy g05|scripted] [--scenes 0 1 ...] [--out DIR]
+       [--torso J1 J2 J3 J4]  (R1 Pro torso joints, the arms keep their start pose)
 """
 import argparse
 import json
@@ -35,6 +37,7 @@ import gymnasium as gym
 import numpy as np
 
 import galaxea_sim.envs  # noqa: F401  (registers envs)
+from galaxea_sim.envs.robotwin import R1PRO_KITTING_INIT_QPOS
 from galaxea_sim.envs.robotwin.kitting import LAYOUTS
 from galaxea_sim.utils.data_utils import save_dict_list_to_hdf5, save_dict_list_to_json
 from policy_client import G05Policy
@@ -54,7 +57,11 @@ class Collector:
         self.args = args
         env_id, embodiment = ROBOTS[args.robot]
         args.out = args.out or Path("datasets") / env_id / args.policy
-        self.env = gym.make(env_id, headless=True, obs_mode="state")
+        kw = {}
+        if args.torso is not None:
+            assert args.robot == "r1pro", "--torso is for the R1 Pro"
+            kw["robot_kwargs"] = dict(init_qpos=list(args.torso) + list(R1PRO_KITTING_INIT_QPOS[4:]))
+        self.env = gym.make(env_id, headless=True, obs_mode="state", **kw)
         self.u = self.env.unwrapped
         self.policy = G05Policy(args.server, embodiment) if args.policy == "g05" else ScriptedPolicy(args.seed)
         self.meta_path, self.failed_path = args.out / "meta_info.json", args.out / "failed" / "meta_info.json"
@@ -62,7 +69,8 @@ class Collector:
         self.failed = json.loads(self.failed_path.read_text()) if self.failed_path.exists() else []
 
     def attempt(self, target, steps, queries):
-        """Run one attempt from the current state, appending to steps/queries. True if it packed the target."""
+        """Run one attempt from the current state, appending to steps/queries. Returns (packed, ended): ended is
+        "packed", "max steps" or the scripted stage it stopped at."""
         u, prompt = self.u, self.u.prompts[target]
         u.target = target
         before = u._get_info()["inside"]
@@ -70,7 +78,7 @@ class Collector:
         for _ in range(self.args.max_steps):
             action, sent, g05_action = self.policy.act(u, prompt)
             if action is None:  # the script finished or could not plan
-                break
+                return False, getattr(self.policy, "stage", "policy stopped")
             if sent is not None:
                 queries.append(dict(step=len(steps), prompt=prompt, state=sent["state"],
                                     images={k: v.transpose(1, 2, 0) for k, v in sent["images"].items()}))
@@ -79,10 +87,10 @@ class Collector:
             steps.append(obs)
             inside = info["inside"]
             if inside[target] and all(i for i, b in zip(inside, before) if b):
-                return True
-        return False
+                return True, "packed"
+        return False, "max steps"
 
-    def save_failure(self, scene, layout, target, attempt, branch_step, start_obs, steps, queries, reset_info):
+    def save_failure(self, scene, layout, target, attempt, branch_step, start_obs, steps, queries, reset_info, ended):
         name = f"scene{scene}_layout{layout}_object{target}_attempt{attempt}"
         # row 0: the state the attempt began from
         first = dict(start_obs, target=target, g05_action=raw_action({}, len(self.u.left_arm_joint_indices)))
@@ -93,7 +101,7 @@ class Collector:
             save_dict_list_to_hdf5(queries, self.args.out / "failed" / "g05_inputs" / f"{name}.h5")
         self.failed.append(dict(file=f"{name}.h5", scene=scene, layout=layout, demo=None, object=target,
                                 object_name=self.u.objects[target]["name"], attempt=attempt, branch_step=branch_step,
-                                steps=len(steps), reset_info=reset_info))
+                                steps=len(steps), ended=ended, reset_info=reset_info))
         save_dict_list_to_json(self.failed, self.failed_path)
 
     def run_scene(self, scene):
@@ -110,16 +118,17 @@ class Collector:
                     break
                 target = min((i for i, x in enumerate(inside) if not x), key=lambda i: fails[i])
                 start = (len(steps), len(queries), obs)
-                ok = self.attempt(target, steps, queries)
+                ok, ended = self.attempt(target, steps, queries)
                 print(f"  scene {scene} layout {layout} attempt {n_attempt}: {u.objects[target]['name']} "
-                      f"{'packed' if ok else 'not packed'} (kit at step {len(steps) if ok else start[0]})", flush=True)
+                      f"{'packed' if ok else f'not packed, ended at {ended}'} "
+                      f"(kit at step {len(steps) if ok else start[0]})", flush=True)
                 if ok:
                     placements.append(dict(object=target, name=u.objects[target]["name"], first_step=start[0],
                                            last_step=len(steps) - 1, attempts=fails[target] + 1))
                     obs = steps[-1]
                     continue
                 self.save_failure(scene, layout, target, fails[target], start[0], start[2], steps[start[0]:],
-                                  queries[start[1]:], reset_info)
+                                  queries[start[1]:], reset_info, ended)
                 fails[target] += 1
                 del steps[start[0]:], queries[start[1]:]
                 obs = u.restore(reset_info, start[2]["object_dict"], start[2]["sim_state"],
@@ -127,7 +136,8 @@ class Collector:
             if all(u._get_info()["inside"]):
                 return steps, queries, dict(reset_info=reset_info, success=True, total_steps=len(steps), scene=scene,
                                             layout=layout, prompts=reset_info["prompts"], placements=placements,
-                                            failed_attempts=sum(fails), layouts_tried=layout + 1)
+                                            failed_attempts=sum(fails), layouts_tried=layout + 1,
+                                            init_qpos=[float(x) for x in u.init_qpos])
         return None
 
     def run(self):
@@ -167,6 +177,7 @@ def main():
     ap.add_argument("--max-steps", type=int, default=600, help="steps per attempt (15 Hz)")
     ap.add_argument("--max-attempts", type=int, default=20, help="attempts per layout before trying a new layout")
     ap.add_argument("--layouts", type=int, default=3, help="layouts to try per scene")
+    ap.add_argument("--torso", type=float, nargs=4, help="R1 Pro torso joints (default: standing, leaning 20 deg)")
     Collector(ap.parse_args()).run()
 
 

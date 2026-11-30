@@ -57,7 +57,7 @@ bash xmem/up.sh --robot r1lite --server-only                                   #
 .venv/bin/python xmem/replay_kitting.py datasets/R1ProKitting-v0/scripted/demo_0.h5 --cameras
 ```
 
-Each kit is one full trajectory, saved to `datasets/<Robot>Kitting-v0/<policy>/demo_<n>.h5` with every step's state, action and simulator state. Failed attempts are rewound and kept in `failed/`, so a kit holds only the successful pick and places. `env.unwrapped.restore(...)` puts the simulation back to any recorded step. `replay_kitting.py` renders a preview video, and with `--cameras` it writes every step of each robot camera for training.
+The R1 Pro torso can be changed with `--torso J1 J2 J3 J4`. Each kit is one full trajectory, saved to `datasets/<Robot>Kitting-v0/<policy>/demo_<n>.h5` with every step's state, action and simulator state. Failed attempts are rewound and kept in `failed/`, so a kit holds only the successful pick and places. `env.unwrapped.restore(...)` puts the simulation back to any recorded step. `replay_kitting.py` renders a preview video, and with `--cameras` it writes every step of each robot camera for training.
 
 ## Changes from upstream
 
@@ -67,6 +67,7 @@ Each kit is one full trajectory, saved to `datasets/<Robot>Kitting-v0/<policy>/d
 | same | Stiff arm drives (1e5/4e3 vs 1e3/200) | Default arms need ~10 steps to reach each 15 Hz target |
 | same | Objects kept in the head camera's view, with R1 Pro's cube near its grippers | Policy must see the cube |
 | `envs/robotwin/__init__.py` | R1 Pro starts at the mean pose of G0.5's real R1 Pro data | From upstream's pose G0.5 barely moves |
+| same | In kitting, the R1 Pro stands with straight legs, leaning 20° at the hips, instead of crouching | Over 3 seeds, 61 % of its scripted attempts succeed standing vs 40 % crouched |
 | `assets/r1_pro/robot.urdf` | Finger collision box rotated 90° to match the finger mesh | Grasped objects sat ~12 mm off the visible fingers |
 | `envs/robotwin/kitting.py`, `kitting_layouts.json` | New task `R1LiteKitting-v0` / `R1ProKitting-v0`: 3 objects → container, layouts shared by both robots, exact restore of any step | Paired kitting data |
 | `scripts/fetch_assets.py` | Asset download from Hugging Face, plus the kitting meshes from RoboTwin 2.0 (basket handle removed) | Upstream Google Drive link is dead |
