@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>X-Mem lab</title><link rel="icon" href="data:,">
+<style>
+:root{--bg:#16181a;--panel:#1e2123;--raised:#282c2f;--line:#363b3f;--ink:#eceae5;--dim:#a3a8aa;--accent:#e58a3c;--good:#74b98a;--bad:#e5806f}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif;display:grid;grid-template-columns:minmax(0,1fr) 380px;min-height:100vh}
+main{padding:16px;min-width:0}aside{background:var(--panel);border-left:1px solid var(--line);padding:16px;overflow-y:auto;height:100vh;position:sticky;top:0}
+h2{font-size:14px;margin:20px 0 8px}h2:first-child{margin-top:0}
+button,input,select{font:inherit;color:inherit;background:var(--raised);border:1px solid var(--line);border-radius:6px;padding:7px 10px;min-width:0}
+button{cursor:pointer;white-space:nowrap}button:hover:not(:disabled){border-color:var(--dim)}button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.go{background:var(--accent);border-color:var(--accent);color:#1b1206;font-weight:600}
+.row{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}.grow{flex:1}
+label{color:var(--dim);display:flex;gap:6px;align-items:center}label input{color:var(--ink)}
+input[type=number]{width:74px}input[type=file]{width:100%}
+#view{display:block;width:100%;border-radius:8px;background:#000;min-height:200px}#view.aim{cursor:crosshair}
+#status{min-height:44px;padding:10px 0;display:flex;gap:10px;align-items:baseline}
+#dot{width:9px;height:9px;border-radius:50%;background:var(--dim);flex:none}.ready #dot{background:var(--good)}.error #dot{background:var(--bad)}.running #dot,.busy #dot,.starting #dot{background:var(--accent)}
+.error #msg{color:var(--bad)}
+nav{display:flex;gap:4px;margin-bottom:16px;border-bottom:1px solid var(--line)}
+nav button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--dim)}nav button[aria-selected=true]{color:var(--ink);border-color:var(--accent)}
+.list{border:1px solid var(--line);border-radius:6px;max-height:280px;overflow:auto}
+.item{display:flex;gap:8px;align-items:center;width:100%;padding:7px 10px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;text-align:left;white-space:normal}
+.item:last-child{border-bottom:0}.item[aria-pressed=true]{background:#3a2c1e}.item .grow{overflow-wrap:anywhere}
+.sw{width:12px;height:12px;border-radius:3px;border:1px solid var(--line);flex:none}.dim{color:var(--dim)}.small{font-size:12.5px}
+.item button{padding:3px 8px}.ok{color:var(--good)}.no{color:var(--bad)}
+video{width:100%;border-radius:6px;margin-top:8px;background:#000}p{margin:6px 0}
+summary{cursor:pointer;padding:6px 0}
+@media(max-width:900px){body{display:block}aside{height:auto;position:static;border-left:0;border-top:1px solid var(--line)}}
+</style></head><body>
+<main>
+ <img id="view" src="/stream" alt="Live view of the simulated robot and table">
+ <div id="status" class="starting" role="status"><span id="dot"></span><span id="msg" class="grow">Starting</span><span id="meta" class="dim small"></span></div>
+ <form id="run" class="row">
+  <input id="text" class="grow" aria-label="Instruction" placeholder="put the red cube in the yellow basket, then …">
+  <select id="policy" aria-label="Policy"><option value="scripted">Scripted planner</option><option value="g05">G0.5</option></select>
+  <button class="go" data-idle>Run</button><button type="button" id="stop" disabled>Stop</button>
+ </form>
+ <div class="row"><label>View <select id="cam"><option value="all">All cameras</option><option value="scene">Room</option><option value="head">Head</option><option value="left_hand">Left wrist</option><option value="right_hand">Right wrist</option></select></label>
+  <button id="reset" data-idle>Reset scene</button><button id="shuffle" data-idle>Shuffle positions</button></div>
+</main>
+<aside>
+ <nav role="tablist"><button role="tab" data-tab="scene" aria-selected="true">Scene</button><button role="tab" data-tab="demos" aria-selected="false">Demos</button><button role="tab" data-tab="batch" aria-selected="false">Rollouts</button></nav>
+ <section id="t-scene">
+  <h2>On the table</h2><p class="dim small" id="hint">Pick an object below, then click the table to place it.</p><div class="list" id="objects"></div>
+  <h2>Add an object</h2><input id="find" style="width:100%" placeholder="Search objects" aria-label="Search objects"><div class="list" id="catalog" style="margin-top:8px"></div>
+  <details><summary>Import your own mesh</summary><form id="mesh">
+   <input type="file" id="file" accept=".glb,.obj,.stl,.ply" required aria-label="Mesh file">
+   <div class="row"><input id="mname" class="grow" placeholder="Name, e.g. blue mug" required aria-label="Name"></div>
+   <div class="row"><label>Mass, kg <input type="number" id="mmass" value="0.2" step="0.01" min="0.001"></label><label>Height, cm <input type="number" id="mheight" step="0.1" min="0.5" placeholder="as is"></label></div>
+   <div class="row"><select id="mkind" aria-label="Kind"><option value="object">Object to pick up</option><option value="container">Container</option></select><button data-idle>Import</button></div></form></details>
+  <h2>Scenes</h2><div class="row"><select id="scenes" class="grow" aria-label="Scene"></select><button id="load" data-idle>Load</button></div>
+  <form class="row" id="save"><input id="sname" class="grow" placeholder="Save this scene as" aria-label="New scene name"><button data-idle>Save</button></form>
+ </section>
+ <section id="t-demos" hidden>
+  <h2>Recorded demos</h2><p class="dim small">Playback shows the recording. Re-run sends its commands through the current physics.</p>
+  <input id="dfind" style="width:100%" placeholder="Search demos" aria-label="Search demos"><div class="list" id="demos" style="margin-top:8px;max-height:65vh"></div>
+ </section>
+ <section id="t-batch" hidden>
+  <h2>New batch</h2><p class="dim small">Uses the instruction and policy on the left, on the current scene. Each episode shuffles positions with its own seed.</p>
+  <div class="row"><label>Episodes <input type="number" id="n" value="10" min="1" max="500"></label><label>First seed <input type="number" id="seed" value="1" min="1"></label></div>
+  <div class="row"><label>Shift, ±cm <input type="number" id="xy" value="1.5" min="0" step="0.5"></label><label>Turn, ±° <input type="number" id="yaw" value="30" min="0" step="5"></label></div>
+  <div class="row"><label>Video <select id="vid"><option value="all">Every episode</option><option value="failures">Failures only</option><option value="none">None</option></select></label><button class="go" id="batch" data-idle>Start batch</button></div>
+  <h2>Results</h2><video id="player" controls hidden></video><div id="runs"></div>
+ </section>
+</aside>
+<script>
+const $=i=>document.getElementById(i);let armed=null,picked=null,L={catalog:[],scenes:[],demos:[],runs:[]},was='',lastObjects='';
+const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k.filter(x=>x!=null));return e};
+async function act(c){try{const r=await fetch('/do',{method:'POST',headers:{'X-Lab':'1'},body:JSON.stringify(c)});const j=await r.json();if(j.error)say('error',j.error)}catch{say('error','The simulator is not answering')}}
+function say(s,m){$('status').className=s;$('msg').textContent=m}
+function aim(){$('view').classList.toggle('aim',!!(armed||picked));$('hint').textContent=armed?`Click the table to place the ${armed.name}.`:picked?`Click the table to move the ${picked}.`:'Pick an object below, then click the table to place it.';drawCatalog();drawObjects(true)}
+$('view').onclick=e=>{const b=e.target.getBoundingClientRect(),u=(e.clientX-b.left)/b.width,v=(e.clientY-b.top)/b.height;
+ if(armed)act({do:'add',id:armed.id,u,v});else if(picked)act({do:'move',name:picked,u,v})};
+let objs=[];function drawObjects(force){const k=JSON.stringify(objs);if(!force&&k===lastObjects)return;lastObjects=k;
+ $('objects').replaceChildren(...(objs.length?objs.map(o=>{const r=el('div',{className:'item'});r.setAttribute('aria-pressed',picked===o.name);
+  const m=el('button',{textContent:picked===o.name?'Cancel':'Move',onclick:()=>{picked=picked===o.name?null:o.name;armed=null;aim()}}),d=el('button',{textContent:'Remove',onclick:()=>{if(picked===o.name)picked=null;act({do:'remove',name:o.name});aim()}});
+  r.append(el('span',{className:'grow',textContent:o.name}),el('span',{className:'dim small',textContent:o.fixed?'fixed':''}),m,d);return r}):[el('p',{className:'dim small',style:'padding:0 10px',textContent:'The table is empty.'})]))}
+function drawCatalog(){const q=$('find').value.toLowerCase();$('catalog').replaceChildren(...L.catalog.filter(c=>c.name.toLowerCase().includes(q)).map(c=>{
+ const b=el('button',{className:'item',onclick:()=>{armed=armed&&armed.id===c.id?null:c;picked=null;aim()}},el('span',{className:'sw',style:c.color?`background:rgb(${c.color.map(x=>255*Math.pow(x,.45)|0)})`:''}),el('span',{className:'grow',textContent:c.name}),el('span',{className:'dim small',textContent:`${c.yours?'yours, ':''}${c.kind==='object'?'':c.kind+', '}${c.mass} kg`}));
+ b.setAttribute('aria-pressed',!!armed&&armed.id===c.id);return b}))}
+function drawDemos(){const q=$('dfind').value.toLowerCase(),d=L.demos.filter(x=>(x.folder+x.name).toLowerCase().includes(q));$('demos').replaceChildren(...(d.length?d.map(x=>el('div',{className:'item'},el('span',{className:'grow'},x.name,el('div',{className:'dim small',textContent:x.folder})),el('button',{textContent:'Play',onclick:()=>act({do:'demo',id:x.id,mode:'exact'})}),el('button',{textContent:'Re-run',onclick:()=>act({do:'demo',id:x.id,mode:'physics'})}))):[el('p',{className:'dim small',style:'padding:0 10px',textContent:'No demos found. Rollouts you run show up here.'})]))}
+function drawRuns(){$('runs').replaceChildren(...(L.runs.length?L.runs.map((r,i)=>{const d=el('details',{open:i===0},el('summary',{},`${r.successes}/${r.scored} succeeded  `,el('span',{className:'dim small',textContent:r.name})));
+ const box=el('div',{className:'list'});r.rows.forEach(e=>{box.append(el('div',{className:'item'},el('span',{className:'grow'},el('span',{className:e.success?'ok':'no',textContent:e.success?'Success':'Failed'}),` seed ${e.seed}`,e.success?null:el('div',{className:'dim small',textContent:e.reason})),e.video?el('button',{textContent:'Watch',onclick:()=>{const p=$('player');p.hidden=false;p.src='/runs/'+e.video.split('/').map(encodeURIComponent).join('/');p.play();p.scrollIntoView({block:'nearest'})}}):null))});d.append(box);return d}):[el('p',{className:'dim small',textContent:'No batches yet.'})]))}
+async function lists(){try{L=await(await fetch('/lists')).json()}catch{return}const s=$('scenes').value;$('scenes').replaceChildren(...L.scenes.map(x=>el('option',{textContent:x,value:x})));if(L.scenes.includes(s))$('scenes').value=s;drawCatalog();drawDemos();drawRuns()}
+let lastText=null;async function tick(){try{const s=await(await fetch('/state')).json();const words={starting:'Starting',ready:'Ready',busy:'Working',running:'Running',error:'Problem'};
+ say(s.state,s.message||(s.progress?`Running episode ${s.progress.episode} of ${s.progress.episodes}`:words[s.state]));$('meta').textContent=[s.scene,{r1lite:'R1 Lite',r1pro:'R1 Pro'}[s.robot]].filter(Boolean).join(', ');
+ const idle=s.state==='ready'||s.state==='error';document.querySelectorAll('[data-idle]').forEach(b=>b.disabled=!idle);$('stop').disabled=s.state!=='running';
+ if(s.instruction!==lastText){lastText=s.instruction;$('text').value=s.instruction}objs=s.objects;drawObjects();if(idle&&was&&was!==s.state)lists();was=s.state}catch{say('error','The simulator is not answering')}setTimeout(tick,400)}
+document.querySelectorAll('[role=tab]').forEach(b=>b.onclick=()=>document.querySelectorAll('[role=tab]').forEach(x=>{x.setAttribute('aria-selected',x===b);$('t-'+x.dataset.tab).hidden=x!==b}));
+$('run').onsubmit=e=>{e.preventDefault();armed=picked=null;aim();act({do:'run',instruction:$('text').value,policy:$('policy').value,seed:1+(Math.random()*1e6|0)})};
+$('stop').onclick=()=>act({do:'stop'});$('reset').onclick=()=>act({do:'reset'});$('shuffle').onclick=()=>act({do:'reset',seed:1+(Math.random()*1e6|0)});
+$('cam').onchange=e=>act({do:'view',view:e.target.value});$('load').onclick=()=>act({do:'scene',scene:$('scenes').value});
+$('save').onsubmit=e=>{e.preventDefault();act({do:'save_scene',name:$('sname').value,instruction:$('text').value})};
+$('batch').onclick=()=>act({do:'batch',instruction:$('text').value,policy:$('policy').value,episodes:+$('n').value,seed:+$('seed').value,xy:$('xy').value/100,yaw:+$('yaw').value,video:$('vid').value});
+$('mesh').onsubmit=e=>{e.preventDefault();const f=$('file').files[0];if(f.size>6e7)return say('error','That file is over 60 MB');const r=new FileReader();r.onload=()=>act({do:'import_mesh',filename:f.name,data:r.result.split(',')[1],name:$('mname').value,mass:+$('mmass').value,height:$('mheight').value?$('mheight').value/100:null,kind:$('mkind').value});r.readAsDataURL(f)};
+$('find').oninput=drawCatalog;$('dfind').oninput=drawDemos;
+document.onkeydown=e=>{if(e.key==='Escape'){armed=picked=null;aim()}};
+lists();tick();
+</script></body></html>

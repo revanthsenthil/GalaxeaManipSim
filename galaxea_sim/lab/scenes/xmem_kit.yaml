@@ -1,0 +1,14 @@
+# The six-step kit: blocks go to slots A, B, C. The order card is shown first, then taken away.
+name: xmem_kit
+robot: r1lite
+table: oak
+instruction: put the orange cube in slot A, then the blue cube in slot B, then the green cube in slot C
+objects:
+- {id: slot_tray, x: 0.50, y: 0.0, fixed: true}
+- {id: orange_cube, x: 0.47, y: 0.27, yaw: 10}
+- {id: blue_cube, x: 0.56, y: 0.33, yaw: -15}
+- {id: green_cube, x: 0.48, y: -0.28, yaw: 25}
+- {id: order_card, x: 0.72, y: 0.0, text: "ORANGE > A\nBLUE > B\nGREEN > C"}
+randomize: {xy: 0.015, yaw: 30}
+events:
+- {step: 15, do: remove, object: order card}

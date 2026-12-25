@@ -1,0 +1,5 @@
+name: empty
+robot: r1lite
+table: oak
+instruction: ""
+objects: []

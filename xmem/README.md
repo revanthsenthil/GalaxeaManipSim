@@ -1,5 +1,7 @@
 # xmem: G0.5 in GalaxeaManipSim
 
+**New: [the lab](LAB.md)**, a studio with ray tracing, better physics, click-to-add objects, demo playback and rollout batches.
+
 Type a prompt in a browser → the [G0.5 VLA](https://github.com/OpenGalaxea/GalaxeaVLA) predicts actions → an R1 Lite or R1 Pro carries them out in this simulator.
 
 ![Browser client showing R1 Pro reaching for the red cube, with scene, head and wrist camera views](r1pro_sim.webp)

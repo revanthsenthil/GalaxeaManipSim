@@ -76,3 +76,5 @@ replay.sh
 *.egg-info
 assets/raw
 assets/raw_webp
+/runs
+/xmem/objects

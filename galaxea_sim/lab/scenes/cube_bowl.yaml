@@ -1,0 +1,9 @@
+name: cube_bowl
+robot: r1lite
+table: oak
+instruction: put the red cube in the yellow basket
+objects:
+- {id: yellow_basket, x: 0.52, y: 0.0}
+- {id: red_cube, x: 0.50, y: 0.24, yaw: 20}
+randomize: {xy: 0.02, yaw: 30}
+events: []
