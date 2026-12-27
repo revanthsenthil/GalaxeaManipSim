@@ -49,3 +49,6 @@ dependencies = [
     "imageio-ffmpeg",
 ]
 requires-python = ">=3.8"
+
+[project.optional-dependencies]
+robots = ["mujoco", "usd-core", "lxml"]  # only to build the lab's extra robots

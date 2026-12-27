@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 
 import h5py
-import numpy as np
 
 from galaxea_sim.utils.data_utils import NumpyEncoder, save_dict_list_to_hdf5
 
@@ -77,8 +76,7 @@ class Episode:
             if not ok:
                 break
         self._events(len(finished))
-        hold = np.concatenate([env.left_arm_joint_position_cmd, [env.last_gripper_cmd[0]],
-                               env.right_arm_joint_position_cmd, [env.last_gripper_cmd[1]]])
+        hold = env.hold_action
         for _ in range(CONTROL_HZ):  # it has to stay done for a second
             self._step(hold, self.instruction)
             yield dict(step=len(self.steps), goal=len(finished), prompt="hold", attempt=0)

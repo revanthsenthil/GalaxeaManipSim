@@ -1,0 +1,10 @@
+# Whole body: clear the table onto a low stool beside the robot. It has to drive, turn and crouch with the box in hand.
+name: table_to_low
+robot: galbot
+table: oak
+instruction: put the red tea box on the low stool
+objects:
+- {id: low_stool, x: -0.50, y: -0.90, z: 0, fixed: true}
+- {id: red_tea_box, x: 0.46, y: -0.18, yaw: 15}
+- {id: blue_pen_cup, x: 0.55, y: 0.20}
+randomize: {xy: 0.015, yaw: 15}

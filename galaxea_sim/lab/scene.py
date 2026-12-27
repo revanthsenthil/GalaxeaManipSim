@@ -2,11 +2,14 @@
 import copy
 from pathlib import Path
 
+import numpy as np
 import yaml
+
+from .robots import SPECS
 
 SCENES_DIR = Path(__file__).with_name("scenes")
 DEFAULTS = dict(name="empty", robot="r1lite", table="oak", instruction="", objects=[], randomize=dict(xy=0.0, yaw=0.0),
-                events=[])
+                events=[], stand={}, view=None)  # stand: where a robot with a moving body starts, e.g. {x: -0.14}. view: [camera, looks at, degrees], from the table's middle
 EVENT_ACTIONS = ("remove", "move", "show")
 
 
@@ -33,13 +36,19 @@ def validate(data):
         raise ValueError(f"unknown scene fields: {', '.join(sorted(unknown))}. Allowed: {', '.join(DEFAULTS)}")
     scene = copy.deepcopy(DEFAULTS)
     scene.update(copy.deepcopy(data))
-    if scene["robot"] not in ("r1lite", "r1pro"):
-        raise ValueError(f"robot must be r1lite or r1pro, not {scene['robot']}")
+    if scene["robot"] not in SPECS:
+        raise ValueError(f"robot must be one of {', '.join(SPECS)}, not {scene['robot']}")
     scene["randomize"] = {**DEFAULTS["randomize"], **(scene["randomize"] or {})}
     for o in scene["objects"]:
+        if True in o:  # YAML reads a bare "on:" as true
+            o["on"] = o.pop(True)
         missing = {"id", "x", "y"} - set(o)
         if missing:
             raise ValueError(f"scene object {o} is missing {', '.join(sorted(missing))}")
+    if scene["stand"] and set(scene["stand"]) - set(SPECS[scene["robot"]].body_fields):
+        raise ValueError(f"stand can only have {', '.join(SPECS[scene['robot']].body_fields) or 'nothing'} for {scene['robot']}")
+    if scene["view"] is not None and [np.size(v) for v in scene["view"]] != [3, 3, 1]:
+        raise ValueError("view must be [[x, y, z], [x, y, z], degrees]")
     names = [o.get("name") for o in scene["objects"] if o.get("name")]
     if len(names) != len(set(names)):
         raise ValueError("two scene objects have the same name")

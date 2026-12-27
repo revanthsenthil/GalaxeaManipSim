@@ -1,0 +1,11 @@
+# One small arm: put loose things away.
+name: tidy
+robot: widowx
+table: oak
+instruction: put the orange cube, the wooden cylinder and the purple cube in the orange bin
+objects:
+- {id: orange_bin, x: 0.50, y: 0.0}
+- {id: orange_cube, x: 0.44, y: 0.24, yaw: 20}
+- {id: wooden_cylinder, x: 0.50, y: -0.24}
+- {id: purple_cube, x: 0.38, y: -0.20, yaw: -25}
+randomize: {xy: 0.015, yaw: 30}

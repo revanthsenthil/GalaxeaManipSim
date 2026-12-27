@@ -78,3 +78,5 @@ assets/raw
 assets/raw_webp
 /runs
 /xmem/objects
+# built from other makers' models: python -m galaxea_sim.lab robots --build
+galaxea_sim/assets/lab_robots/

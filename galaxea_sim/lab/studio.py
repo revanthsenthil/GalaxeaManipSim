@@ -21,6 +21,7 @@ from galaxea_sim.utils.data_utils import NumpyEncoder
 from . import catalog, demos, rollout
 from .env import LabEnv
 from .episode import Episode
+from .robots import SPECS
 from .scene import list_scenes, load_scene, save_scene
 from .skills import make_policy
 
@@ -66,7 +67,7 @@ class Studio:
         self.demo_paths = found
         items = [dict(id=s.id, name=s.name, kind=s.kind, mass=s.mass, color=list(s.color) if s.shape != "robotwin2" else None,
                       yours=s.shape == "mesh") for s in catalog.catalog().values()]
-        return dict(catalog=items, scenes=list_scenes() + [f"kitting:{s}:0" for s in range(10)],
+        return dict(catalog=items, robots=[dict(id=r.name, name=r.label, kind=r.kind) for r in SPECS.values()], scenes=list_scenes() + [f"kitting:{s}:0" for s in range(10)],
                     demos=[dict(id=i, name=p.stem if p.stem != "episode" else p.parent.name, folder=p.parent.parent.name if p.stem == "episode" else p.parent.parent.name + "/" + p.parent.name)
                            for i, p in found.items()], runs=self._runs())
 
@@ -115,7 +116,8 @@ class Studio:
         if self.view == "all":
             image = demos.composite(env, caption or env.scene_spec["name"])
         else:
-            image = env.picture(self.view)
+            one_arm = self.view == "left_hand" and "left" not in env.arm_sides
+            image = env.picture("right_hand" if one_arm else self.view)
         buf = io.BytesIO()
         Image.fromarray(image).save(buf, "JPEG", quality=88)
         with self.fresh:
@@ -124,14 +126,16 @@ class Studio:
 
     def _need(self, scene):
         """An env for this scene. A new robot needs a new simulator."""
-        if self.env is None or self.env.lab_robot != scene["robot"] or self.env.scene_spec["table"] != scene["table"]:
+        if self.env is None or any(self.env.scene_spec[k] != scene[k] for k in ("robot", "table", "stand", "view")):
             self.env = LabEnv(scene, quality=self.quality)
         else:
             self.env.scene_spec = scene
         return self.env
 
-    def do_scene(self, scene):
+    def do_scene(self, scene, robot=None):
         spec = load_scene(scene)
+        if robot and robot != spec["robot"]:
+            spec = load_scene({**spec, "robot": robot, "stand": {}, "view": None})
         self._need(spec).reset()
         self._set(instruction=spec["instruction"])
 

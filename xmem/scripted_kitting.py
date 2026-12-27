@@ -116,7 +116,7 @@ class ScriptedPolicy:
     def _set_obstacles(self, env):
         """Table top, container (open box) and the other objects as a point cloud for both arms. The target is a
         separate cloud, switched with _target_obstacle."""
-        x, y = np.meshgrid(np.arange(0.25, 0.85, GRID), np.arange(-0.6, 0.6, GRID))
+        x, y = np.meshgrid(np.arange(*getattr(env, "obstacle_x", (0.25, 0.85)), GRID), np.arange(-0.6, 0.6, GRID))
         pts = [np.stack([x.ravel(), y.ravel(), np.full(x.size, env.table_top_z)], axis=1)]
         target = env.objects[env.target]
         pts += [_box_points(env._box_frame(it), it["size"], top=it["kind"] != "container")
@@ -158,7 +158,7 @@ class ScriptedPolicy:
         size = obj["size"]
         yaw = np.arctan2(rot[1, 0], rot[0, 0])
         # directions to close the fingers along: each horizontal side narrow enough to grip
-        across = [yaw + k * np.pi / 2 for k in range(2) if size[k] <= MAX_WIDTH]
+        across = [yaw + k * np.pi / 2 for k in range(2) if size[k] <= getattr(env, "max_grip_width", MAX_WIDTH)]
         if not across:
             return []
         round_ = abs(size[0] - size[1]) < 0.01
@@ -166,6 +166,8 @@ class ScriptedPolicy:
         near = "left" if frame.p[1] > 0 else "right"
         out = []
         for side in (near, "right" if near == "left" else "left"):
+            if side not in getattr(env, "arm_sides", ("left", "right")):
+                continue
             cands = []
             for tilt, q0 in zip(TILTS, env._grasp_quats(side, TILTS)):
                 # the fingers close along world y at phi = 0. Turn the hand about z to close across a side that fits

@@ -1,0 +1,12 @@
+# Legged humanoid: from a side table on its right to a low stool on its left. The feet stay, the waist and knees do the work.
+name: side_to_side
+robot: tienkung
+table: oak
+instruction: put the orange cube on the low stool
+objects:
+- {id: side_table, x: -0.16, y: -0.52, z: 0, fixed: true}
+- {id: low_stool, x: -0.16, y: 0.52, z: 0, fixed: true}
+- {id: orange_cube, x: -0.14, y: -0.50, on: side table}
+randomize: {xy: 0.01, yaw: 15}
+stand: {x: -0.14}
+view: [[-1.95, 2.2, 0.85], [-0.58, 0.08, 0.02], 44]

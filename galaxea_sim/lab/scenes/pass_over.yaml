@@ -1,0 +1,9 @@
+# Two arms: the baton starts on one side and belongs on the other, so one hand gives it to the other in the air.
+name: pass_over
+robot: yam
+table: oak
+instruction: put the yellow baton on the red mat
+objects:
+- {id: red_mat, x: 0.45, y: -0.30, fixed: true}
+- {id: yellow_baton, x: 0.45, y: 0.30, yaw: 10}
+randomize: {xy: 0.015, yaw: 15}

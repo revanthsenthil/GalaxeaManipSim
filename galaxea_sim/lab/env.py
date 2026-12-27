@@ -1,26 +1,30 @@
 """LabEnv: a table you can put anything on. Extends KittingEnv, so its scripted planner, data format and exact restore
 work on any scene, not just the planned kitting layouts."""
 import copy
+from dataclasses import replace
 from xml.etree import ElementTree
 
 import numpy as np
 import sapien
+import transforms3d as t3d
 
 from galaxea_sim import ASSETS_DIR
 from galaxea_sim.envs.robotwin import R1LITE_INIT_QPOS, R1PRO_KITTING_INIT_QPOS
-from galaxea_sim.envs.robotwin.kitting import INSIDE_MARGIN, MODELS_DIR, Y_UP_TO_Z_UP, KittingEnv, model_box
+from galaxea_sim.envs.robotwin.kitting import INSIDE_MARGIN, MODELS_DIR, TILTS, Y_UP_TO_Z_UP, KittingEnv, model_box
 from galaxea_sim.robots.r1_lite import R1LiteRobot
 from galaxea_sim.robots.r1_pro import R1ProRobot
 from galaxea_sim.utils.sapien_utils import add_mounted_camera_to_scene, get_link_by_name
 
 from . import catalog, visuals
 from .physics import PhysicsConfig, set_mass
+from .robots import SPECS, look_at, robot_class
 from .scene import load_scene
 
 CONTROL_HZ = 15
 SETTLE_S = 1.0
 HIDDEN_Z = -2.0     # removed objects are parked below the floor, so every step of an episode has the same object list
 SLOT_SIZE = 0.07    # m, a slot's square
+GRIPPER_OPEN = 0.05  # m each finger of the R1 grippers opens
 # Color camera intrinsics read from the real R1 Lite (~/rll/r1lite-sim/r1lite_profile.json): width, height, fx, fy, cx, cy
 R1LITE_CAMERAS = dict(
     head=("head_camera", "camera_head_left_link", 1280, 720, 530.890285, 530.587588, 645.731833, 358.752146),
@@ -40,8 +44,7 @@ class CalibratedR1Lite(R1LiteRobot):
             setattr(self, attribute, camera)
 
 
-ROBOTS = dict(r1lite=(CalibratedR1Lite, R1LITE_INIT_QPOS, "galaxea_r1lite"),
-              r1pro=(R1ProRobot, R1PRO_KITTING_INIT_QPOS, "galaxea_r1pro"))
+GALAXEA = dict(r1lite=(CalibratedR1Lite, R1LITE_INIT_QPOS), r1pro=(R1ProRobot, R1PRO_KITTING_INIT_QPOS))
 
 
 class LabEnv(KittingEnv):
@@ -52,17 +55,29 @@ class LabEnv(KittingEnv):
         self.lab_robot, self.quality, self.physics = self.scene_spec["robot"], quality, physics or PhysicsConfig()
         if self.physics.physics_hz % CONTROL_HZ:
             raise ValueError(f"physics_hz must be a multiple of {CONTROL_HZ}")
-        robot_class, qpos, self.embodiment = ROBOTS[self.lab_robot]
+        spec = SPECS[self.lab_robot]
+        self.spec = replace(spec, body={**spec.body, **(self.scene_spec["stand"] if spec.body else {})})
+        self.embodiment, self.arm_sides, self.obstacle_x = self.spec.embodiment, self.spec.sides, self.spec.obstacle_x
+        kind, qpos = GALAXEA[self.lab_robot] if self.lab_robot in GALAXEA else (robot_class(self.spec), None)
         self.goals, self._target_qpos = [], None
         self.physics.install()
         visuals.install_quality(quality)
-        super().__init__(robot_class, dict(init_qpos=list(qpos if init_qpos is None else init_qpos)),
+        qpos = qpos if init_qpos is None else init_qpos
+        super().__init__(kind, dict(init_qpos=None if qpos is None else list(qpos)),
                          control_freq=CONTROL_HZ, timestep=1.0 / self.physics.physics_hz, headless=True, obs_mode="state")
         self._setup_drives()
         visuals.restyle_robot(self.robot.links)
         self.reset()
 
     # ---- fixed parts of the scene ----
+    @property
+    def table_height(self):
+        return super().table_height if self.lab_robot in GALAXEA else self.spec.table[1]
+
+    @property
+    def tabletop_center_x(self):
+        return super().tabletop_center_x if self.lab_robot in GALAXEA else self.spec.table[0]
+
     def _build_world(self):
         self._scene.add_ground(0, render=False)
         self._setup_table()
@@ -102,14 +117,9 @@ class LabEnv(KittingEnv):
 
     def _add_scene_camera(self):
         c = self.tabletop_center_in_world
-        eye, look = c + [0.95, -0.95, 0.62], c + [-0.22, 0.03, 0.10]
-        f = (look - eye) / np.linalg.norm(look - eye)
-        left = np.cross([0, 0, 1], f)
-        left /= np.linalg.norm(left)
-        m = np.eye(4)
-        m[:3, :3], m[:3, 3] = np.stack([f, left, np.cross(f, left)], 1), eye
-        self.default_camera = self._scene.add_camera("scene", 1280, 720, np.deg2rad(42), 0.05, 100)
-        self.default_camera.entity.set_pose(sapien.Pose(m))
+        eye, look, fov = self.scene_spec["view"] or self.spec.view
+        self.default_camera = self._scene.add_camera("scene", 1280, 720, np.deg2rad(fov), 0.05, 100)
+        self.default_camera.entity.set_pose(look_at(c + eye, c + look))
 
     # ---- robot drives ----
     @property
@@ -128,9 +138,28 @@ class LabEnv(KittingEnv):
         for i in self.torso_joint_indices:  # the torso is held still, not simulated
             self.active_joints[i].set_drive_property(1e7, 1e5, force_limit=1e6, mode="force")
         self._fingers = [(idx, self.robot.gripper_finger_sign) for idx in (self.left_gripper_joint_indices, self.right_gripper_joint_indices)]
+        limits = getattr(self.robot, "max_open", {})
+        self.max_open = [limits.get(s, GRIPPER_OPEN if s in self.arm_sides else 0.0) for s in ("left", "right")]
+        self.max_grip_width = min(0.09, 2 * max(self.max_open) - 0.006)
+        self._bars = []  # (finger joint, bar joint, openings, bar positions): the moving parts of a gripper's linkage
+        for finger in [f for g in getattr(self.robot, "grippers", {}).values() for f in g["fingers"]]:
+            for bar, positions in finger["follow"].items():
+                i = self.active_joint_names.index(bar)
+                slides = bar.endswith("0")
+                self.active_joints[i].set_drive_property(5e4 if slides else 20.0, 2e2 if slides else 0.2, force_limit=1e4, mode="force")
+                self._bars.append((self.active_joint_names.index(finger["joint"]), i, finger["opening"], positions))
         for idx, _ in self._fingers:
             for i in idx:
                 self.active_joints[i].set_drive_property(p.grip_stiffness, p.grip_damping, force_limit=1e3, mode="force")
+        # An arm's covers overlap at its joints, so an arm touches neither itself nor its own trunk. The two arms do touch
+        # each other. (The planner still keeps an arm away from the trunk.)
+        for link in self.robot.links if self.lab_robot not in GALAXEA else ():
+            bits = self.robot.link_side.get(link.name, 3) << 20
+            body = link.entity.find_component_by_type(sapien.physx.PhysxArticulationLinkComponent)
+            for shape in body.get_collision_shapes():
+                g = shape.get_collision_groups()
+                rolls = link.name.startswith("wheel")  # the base joints carry the robot: wheels must not grip the floor
+                shape.set_collision_groups([0, 0, 0, 0] if rolls else [g[0], g[1], g[2] | bits, g[3]])
         rubber = self._scene.create_physical_material(p.finger_friction, p.finger_friction, 0.0)
         for link in self.robot.touch_links:
             body = link.entity.find_component_by_type(sapien.physx.PhysxArticulationLinkComponent)
@@ -143,14 +172,24 @@ class LabEnv(KittingEnv):
         reach = self.physics.grip_force / self.physics.grip_stiffness
         qpos = self.robot.get_qpos()
         for (idx, signs), command in zip(self._fingers, commands):
+            if not len(idx):
+                continue
             opening = np.mean([qpos[i] * s for i, s in zip(idx, signs)])
             target = opening + np.clip(command - opening, -reach, reach)
             for i, s in zip(idx, signs):
                 self.active_joints[i].set_drive_target(target * s)
+        for finger, bar, openings, positions in self._bars:
+            self.active_joints[bar].set_drive_target(np.interp(qpos[finger], openings, positions))
+
+    def _init_buffers(self):
+        super()._init_buffers()
+        self.body_cmd = np.asarray(self.init_qpos, float)[self.torso_joint_indices]
+        self.body_pose = dict(self.body.home) if self.body else {}
 
     def _sync_targets(self):
         """Start the next step's joint interpolation from the current commands."""
         self._target_qpos = np.array(self.init_qpos, float)
+        self._target_qpos[self.torso_joint_indices] = self.body_cmd
         self._target_qpos[self.left_arm_joint_indices] = self.left_arm_joint_position_cmd
         self._target_qpos[self.right_arm_joint_indices] = self.right_arm_joint_position_cmd
 
@@ -159,7 +198,8 @@ class LabEnv(KittingEnv):
         qpos = self.robot.get_qpos()
         self.left_arm_joint_position_cmd = qpos[self.left_arm_joint_indices].astype(float)
         self.right_arm_joint_position_cmd = qpos[self.right_arm_joint_indices].astype(float)
-        grips = [float(qpos[idx[0]] * signs[0]) for idx, signs in self._fingers]
+        self.body_cmd = np.asarray(self.init_qpos, float)[self.torso_joint_indices]
+        grips = [float(qpos[idx[0]] * signs[0]) if len(idx) else 0.0 for idx, signs in self._fingers]
         self.left_arm_gripper_position_cmd, self.right_arm_gripper_position_cmd = self.last_gripper_cmd = grips
         self._sync_targets()
         for joint, target in zip(self.active_joints, self._target_qpos):
@@ -173,25 +213,49 @@ class LabEnv(KittingEnv):
             self._scene.step()
         self._contacts_valid = True
 
+    @property
+    def hold_action(self):
+        """The action that keeps everything where it was last told to be."""
+        return np.concatenate([self.left_arm_joint_position_cmd, [self.last_gripper_cmd[0]], self.right_arm_joint_position_cmd,
+                               [self.last_gripper_cmd[1]]])
+
+    def body_joints(self, **pose):
+        """Body command for a body pose (see robots.Body): append it to an action, or pass it to step as part of one."""
+        if self.body is None:
+            raise ValueError(f"the {self.spec.label}'s body does not move here")
+        at = self.body.joints(**{k: v for k, v in pose.items() if k in self.body.fields})
+        return np.array([at.get(self.active_joint_names[i], self.init_qpos[i]) for i in self.torso_joint_indices])
+
+    @property
+    def body(self):
+        return getattr(self.robot, "body", None)
+
     def step(self, action):
-        left, left_grip, right, right_grip = self.controller.get_control_signal(np.asarray(action, float))
+        action, n = np.asarray(action, float), self.controller.action_dim
+        if len(action) not in (n, n + len(self.body_cmd)):
+            raise ValueError(f"the {self.lab_robot} takes {n} numbers (or {n + len(self.body_cmd)} with its body), not {len(action)}")
         if not np.isfinite(action).all():
             raise ValueError("action has NaN or infinite values")
+        if len(action) > n:
+            self.body_cmd = action[n:].copy()
+        left, left_grip, right, right_grip = self.controller.get_control_signal(action[:n])
+        left_grip, right_grip = np.clip([left_grip, right_grip], 0, self.max_open)
         start = self._target_qpos.copy()
         self.left_arm_joint_position_cmd, self.right_arm_joint_position_cmd = left, right
         self.left_arm_gripper_position_cmd, self.right_arm_gripper_position_cmd = float(left_grip), float(right_grip)
         self.last_gripper_cmd = [float(left_grip), float(right_grip)]
         self._sync_targets()
         n = self.decimation
-        for i in self._arm_joints:  # tell the drive the speed too, or its damping makes it trail the command
+        moving = [*self._arm_joints, *(i for i in self.torso_joint_indices if self._target_qpos[i] != start[i])]
+        for i in moving:  # tell the drive the speed too, or its damping makes it trail the command
             self.active_joints[i].set_drive_velocity_target((self._target_qpos[i] - start[i]) * CONTROL_HZ)
         for k in range(1, n + 1):
-            for i in self._arm_joints:  # the command is reached at the end of the control step, without a jump
+            for i in moving:  # the command is reached at the end of the control step, without a jump
                 self.active_joints[i].set_drive_target(start[i] + (self._target_qpos[i] - start[i]) * k / n)
             self._drive_fingers(self.last_gripper_cmd)
             self.robot.set_qf(self.robot.compute_passive_force(gravity=True, coriolis_and_centrifugal=True))
             self._scene.step()
-        for i in self._arm_joints:
+        for i in moving:
             self.active_joints[i].set_drive_velocity_target(0.0)
         self._contacts_valid = True
         self._scene.update_render()
@@ -199,9 +263,9 @@ class LabEnv(KittingEnv):
         return self._get_obs(), float(info["success"]), info["success"], False, info
 
     # ---- objects ----
-    def add_object(self, object_id, x, y, yaw=0.0, name=None, text=None, fixed=False):
+    def add_object(self, object_id, x, y, yaw=0.0, name=None, text=None, fixed=False, z=None):
         """Stand a catalog object on the table at (x, y) metres from the robot base, yaw in degrees. fixed: taped down.
-        Returns its item."""
+        z: height of what it stands on, 0 for the floor. Returns its item."""
         spec = copy.deepcopy(catalog.get(object_id))
         if text is not None:
             spec.text = text
@@ -211,6 +275,9 @@ class LabEnv(KittingEnv):
             name, n = f"{base} {n}", n + 1
         item = self._build_item(spec, name, fixed)
         self._place(item, x, y, np.deg2rad(yaw))
+        if z is not None:
+            p = item["actor"].get_pose()
+            item["actor"].set_pose(sapien.Pose(p.p + [0, 0, z - self.table_top_z], p.q))
         self._contacts_valid = False
         self._scene.update_render()
         return item
@@ -292,6 +359,11 @@ class LabEnv(KittingEnv):
         elif spec.shape in ("box", "tray", "card"):
             builder.add_box_collision(half_size=half, material=touch)
             builder.add_box_visual(half_size=half, material=look)
+        elif spec.shape == "stand":  # a top on a post and a foot
+            for p, h in (([0, 0, half[2] - 0.015], [half[0], half[1], 0.015]), ([0, 0, -0.005], [0.03, 0.03, half[2] - 0.03]),
+                         ([0, 0, -half[2] + 0.01], [half[0] * 0.75, half[1] * 0.75, 0.01])):
+                builder.add_box_collision(sapien.Pose(p), h, material=touch)
+                builder.add_box_visual(sapien.Pose(p), h, material=look)
         elif spec.shape == "cover":  # an upside-down box: hides a slot without touching what is under it
             wall = 0.003
             panels = [([0, 0, half[2] - wall], [half[0], half[1], wall])]
@@ -369,12 +441,13 @@ class LabEnv(KittingEnv):
                      for o, d in zip(self.scene_spec["objects"], offsets)]
             self._clear()
             for o, (x, y, yaw) in zip(self.scene_spec["objects"], spots):
-                self.add_object(o["id"], x, y, yaw, o.get("name"), o.get("text"), o.get("fixed", False))
+                self.add_object(o["id"], x, y, yaw, o.get("name"), o.get("text"), o.get("fixed", False), o.get("z"))
             for o, it in zip(self.scene_spec["objects"], self.items):
                 if "on" in o:  # stand it on (or in) another object
                     base = self.find(o["on"])
                     p = it["actor"].get_pose()
-                    top = base["size"][2] if base["kind"] != "container" else 0.02
+                    floor = self._box_frame(base).p[2] - base["size"][2] / 2 - self.table_top_z
+                    top = floor + (base["size"][2] if base["kind"] != "container" else 0.02)
                     it["actor"].set_pose(sapien.Pose(p.p + [0, 0, top + 0.002], p.q))
             if not seed or not self._overlaps():
                 break
@@ -415,6 +488,7 @@ class LabEnv(KittingEnv):
         cmd = {k: np.asarray(v, float).reshape(-1) for k, v in action_dict.items()}
         self.left_arm_joint_position_cmd = cmd["left_arm_joint_position_cmd"]
         self.right_arm_joint_position_cmd = cmd["right_arm_joint_position_cmd"]
+        self.body_cmd = np.asarray(sim_state.get("body_cmd", self.body_cmd), float)
         grips = [float(cmd[f"{side}_arm_gripper_position_cmd"][0]) for side in ("left", "right")]
         self.left_arm_gripper_position_cmd, self.right_arm_gripper_position_cmd = self.last_gripper_cmd = grips
         self._sync_targets()
@@ -424,10 +498,27 @@ class LabEnv(KittingEnv):
         self._contacts_valid = False
         self._scene.update_render()
 
+    def get_sim_state(self):
+        state = super().get_sim_state()
+        if self.body is not None:
+            state["body_cmd"] = self.body_cmd.copy()
+        return state
+
     def restore(self, reset_info, object_dict, sim_state, action_dict):
         self.reset(options=dict(reset_info=reset_info))
         self.set_state(object_dict, sim_state, action_dict)
         return self._get_obs()
+
+    def _grasp_quats(self, side, tilts=TILTS):
+        if self.lab_robot in GALAXEA:
+            return super()._grasp_quats(side, tilts)
+        # the built robots' hand frames all have x along the fingers and y as the closing direction
+        y = -1.0 if getattr(self.robot, f"{side}_ee_link").entity_pose.to_transformation_matrix()[1, 1] < 0 else 1.0
+        quats = []
+        for t in np.deg2rad(tilts):
+            along, across = np.array([np.sin(t), 0, -np.cos(t)]), np.array([0, y, 0])
+            quats.append(t3d.quaternions.mat2quat(np.stack([along, across, np.cross(along, across)], axis=1)))
+        return quats
 
     # ---- goals ----
     def destination(self, goal):

@@ -22,8 +22,8 @@ USER_DIR = Path(__file__).resolve().parents[2] / "xmem" / "objects"
 class ObjectSpec:
     id: str
     name: str                      # what instructions call it
-    kind: str = "object"           # object (graspable), container, tray (has slots), prop
-    shape: str = "box"             # box, cylinder, sphere, tray, card, cover, robotwin2, mesh
+    kind: str = "object"           # object (graspable), container, tray (has slots), surface, prop
+    shape: str = "box"             # box, cylinder, sphere, tray, card, cover, stand, robotwin2, mesh
     size: tuple = (0.04, 0.04, 0.04)  # upright bounding box (x, y, z), m. Filled in from the mesh for mesh shapes
     mass: float = 0.05             # kg
     friction: float = 0.6
@@ -64,6 +64,13 @@ def _builtin():
                    color=(0.16, 0.17, 0.19), roughness=0.55, slots=("A", "B", "C")),
         ObjectSpec("order_card", "order card", kind="prop", shape="card", size=(0.02, 0.16, 0.11), mass=0.05,
                    color=COLORS["white"], roughness=0.8, text="ORDER"),
+        # furniture beside or on the table, and long things that need two hands
+        ObjectSpec("low_stool", "low stool", kind="surface", shape="stand", size=(0.34, 0.34, 0.42), mass=5.0, color=(0.10, 0.22, 0.30)),
+        ObjectSpec("side_table", "side table", kind="surface", shape="stand", size=(0.34, 0.34, 0.78), mass=8.0, color=(0.10, 0.22, 0.30)),
+        ObjectSpec("rack", "rack", kind="surface", size=(0.12, 0.62, 0.06), mass=2.0, color=(0.10, 0.22, 0.30)),
+        ObjectSpec("red_mat", "red mat", kind="surface", size=(0.18, 0.26, 0.008), mass=0.3, color=(0.45, 0.05, 0.05), roughness=0.9),
+        ObjectSpec("wooden_beam", "wooden beam", size=(0.036, 0.54, 0.036), mass=0.5, friction=0.7, color=(0.60, 0.38, 0.18), roughness=0.6),
+        ObjectSpec("yellow_baton", "yellow baton", size=(0.028, 0.24, 0.028), mass=0.08, friction=0.7, color=COLORS["yellow"]),
         ObjectSpec("cover", "cover", kind="prop", shape="cover", size=(0.09, 0.09, 0.075), mass=0.10,
                    color=(0.30, 0.31, 0.34), roughness=0.5),
     ]

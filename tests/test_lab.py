@@ -176,7 +176,7 @@ def test_import_mesh_keeps_a_cup_hollow(tmp_path, monkeypatch):
 
 
 def test_bad_scene_files_are_refused():
-    for bad, match in ((dict(robott="r1lite"), "unknown scene fields"), (dict(robot="yam"), "r1lite or r1pro"),
+    for bad, match in ((dict(robott="r1lite"), "unknown scene fields"), (dict(robot="robot9"), "robot must be one of"),
                        (dict(objects=[dict(id="red_cube")]), "missing"), (dict(events=[dict(do="explode", object="x", step=1)]), "event")):
         with pytest.raises(ValueError, match=match):
             validate(bad)

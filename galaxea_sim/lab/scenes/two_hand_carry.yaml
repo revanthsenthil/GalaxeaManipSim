@@ -1,0 +1,9 @@
+# Two arms: a beam too long for one hand is lifted level by both and set on the rack.
+name: two_hand_carry
+robot: ur5
+table: oak
+instruction: put the wooden beam on the rack
+objects:
+- {id: rack, x: 0.62, y: 0.0, fixed: true}
+- {id: wooden_beam, x: 0.42, y: 0.0}
+randomize: {xy: 0.015, yaw: 5}

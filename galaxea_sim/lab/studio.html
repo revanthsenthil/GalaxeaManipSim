@@ -49,7 +49,7 @@ summary{cursor:pointer;padding:6px 0}
    <div class="row"><input id="mname" class="grow" placeholder="Name, e.g. blue mug" required aria-label="Name"></div>
    <div class="row"><label>Mass, kg <input type="number" id="mmass" value="0.2" step="0.01" min="0.001"></label><label>Height, cm <input type="number" id="mheight" step="0.1" min="0.5" placeholder="as is"></label></div>
    <div class="row"><select id="mkind" aria-label="Kind"><option value="object">Object to pick up</option><option value="container">Container</option></select><button data-idle>Import</button></div></form></details>
-  <h2>Scenes</h2><div class="row"><select id="scenes" class="grow" aria-label="Scene"></select><button id="load" data-idle>Load</button></div>
+  <h2>Scenes</h2><div class="row"><select id="scenes" class="grow" aria-label="Scene"></select><select id="robot" aria-label="Robot"><option value="">Its own robot</option></select><button id="load" data-idle>Load</button></div>
   <form class="row" id="save"><input id="sname" class="grow" placeholder="Save this scene as" aria-label="New scene name"><button data-idle>Save</button></form>
  </section>
  <section id="t-demos" hidden>
@@ -65,7 +65,7 @@ summary{cursor:pointer;padding:6px 0}
  </section>
 </aside>
 <script>
-const $=i=>document.getElementById(i);let armed=null,picked=null,L={catalog:[],scenes:[],demos:[],runs:[]},was='',lastObjects='';
+const $=i=>document.getElementById(i);let armed=null,picked=null,L={robots:[],catalog:[],scenes:[],demos:[],runs:[]},was='',lastObjects='';
 const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k.filter(x=>x!=null));return e};
 async function act(c){try{const r=await fetch('/do',{method:'POST',headers:{'X-Lab':'1'},body:JSON.stringify(c)});const j=await r.json();if(j.error)say('error',j.error)}catch{say('error','The simulator is not answering')}}
 function say(s,m){$('status').className=s;$('msg').textContent=m}
@@ -82,15 +82,15 @@ function drawCatalog(){const q=$('find').value.toLowerCase();$('catalog').replac
 function drawDemos(){const q=$('dfind').value.toLowerCase(),d=L.demos.filter(x=>(x.folder+x.name).toLowerCase().includes(q));$('demos').replaceChildren(...(d.length?d.map(x=>el('div',{className:'item'},el('span',{className:'grow'},x.name,el('div',{className:'dim small',textContent:x.folder})),el('button',{textContent:'Play',onclick:()=>act({do:'demo',id:x.id,mode:'exact'})}),el('button',{textContent:'Re-run',onclick:()=>act({do:'demo',id:x.id,mode:'physics'})}))):[el('p',{className:'dim small',style:'padding:0 10px',textContent:'No demos found. Rollouts you run show up here.'})]))}
 function drawRuns(){$('runs').replaceChildren(...(L.runs.length?L.runs.map((r,i)=>{const d=el('details',{open:i===0},el('summary',{},`${r.successes}/${r.scored} succeeded  `,el('span',{className:'dim small',textContent:r.name})));
  const box=el('div',{className:'list'});r.rows.forEach(e=>{box.append(el('div',{className:'item'},el('span',{className:'grow'},el('span',{className:e.success?'ok':'no',textContent:e.success?'Success':'Failed'}),` seed ${e.seed}`,e.success?null:el('div',{className:'dim small',textContent:e.reason})),e.video?el('button',{textContent:'Watch',onclick:()=>{const p=$('player');p.hidden=false;p.src='/runs/'+e.video.split('/').map(encodeURIComponent).join('/');p.play();p.scrollIntoView({block:'nearest'})}}):null))});d.append(box);return d}):[el('p',{className:'dim small',textContent:'No batches yet.'})]))}
-async function lists(){try{L=await(await fetch('/lists')).json()}catch{return}const s=$('scenes').value;$('scenes').replaceChildren(...L.scenes.map(x=>el('option',{textContent:x,value:x})));if(L.scenes.includes(s))$('scenes').value=s;drawCatalog();drawDemos();drawRuns()}
+async function lists(){try{L=await(await fetch('/lists')).json()}catch{return}const s=$('scenes').value;$('scenes').replaceChildren(...L.scenes.map(x=>el('option',{textContent:x,value:x})));if(L.scenes.includes(s))$('scenes').value=s;const b=$('robot').value;$('robot').replaceChildren(el('option',{value:'',textContent:'Its own robot'}),...L.robots.map(r=>el('option',{value:r.id,textContent:`${r.name} (${r.kind})`})));$('robot').value=b;drawCatalog();drawDemos();drawRuns()}
 let lastText=null;async function tick(){try{const s=await(await fetch('/state')).json();const words={starting:'Starting',ready:'Ready',busy:'Working',running:'Running',error:'Problem'};
- say(s.state,s.message||(s.progress?`Running episode ${s.progress.episode} of ${s.progress.episodes}`:words[s.state]));$('meta').textContent=[s.scene,{r1lite:'R1 Lite',r1pro:'R1 Pro'}[s.robot]].filter(Boolean).join(', ');
+ say(s.state,s.message||(s.progress?`Running episode ${s.progress.episode} of ${s.progress.episodes}`:words[s.state]));$('meta').textContent=[s.scene,(L.robots.find(r=>r.id===s.robot)||{}).name].filter(Boolean).join(', ');
  const idle=s.state==='ready'||s.state==='error';document.querySelectorAll('[data-idle]').forEach(b=>b.disabled=!idle);$('stop').disabled=s.state!=='running';
  if(s.instruction!==lastText){lastText=s.instruction;$('text').value=s.instruction}objs=s.objects;drawObjects();if(idle&&was&&was!==s.state)lists();was=s.state}catch{say('error','The simulator is not answering')}setTimeout(tick,400)}
 document.querySelectorAll('[role=tab]').forEach(b=>b.onclick=()=>document.querySelectorAll('[role=tab]').forEach(x=>{x.setAttribute('aria-selected',x===b);$('t-'+x.dataset.tab).hidden=x!==b}));
 $('run').onsubmit=e=>{e.preventDefault();armed=picked=null;aim();act({do:'run',instruction:$('text').value,policy:$('policy').value,seed:1+(Math.random()*1e6|0)})};
 $('stop').onclick=()=>act({do:'stop'});$('reset').onclick=()=>act({do:'reset'});$('shuffle').onclick=()=>act({do:'reset',seed:1+(Math.random()*1e6|0)});
-$('cam').onchange=e=>act({do:'view',view:e.target.value});$('load').onclick=()=>act({do:'scene',scene:$('scenes').value});
+$('cam').onchange=e=>act({do:'view',view:e.target.value});$('load').onclick=()=>act({do:'scene',scene:$('scenes').value,robot:$('robot').value});
 $('save').onsubmit=e=>{e.preventDefault();act({do:'save_scene',name:$('sname').value,instruction:$('text').value})};
 $('batch').onclick=()=>act({do:'batch',instruction:$('text').value,policy:$('policy').value,episodes:+$('n').value,seed:+$('seed').value,xy:$('xy').value/100,yaw:+$('yaw').value,video:$('vid').value});
 $('mesh').onsubmit=e=>{e.preventDefault();const f=$('file').files[0];if(f.size>6e7)return say('error','That file is over 60 MB');const r=new FileReader();r.onload=()=>act({do:'import_mesh',filename:f.name,data:r.result.split(',')[1],name:$('mname').value,mass:+$('mmass').value,height:$('mheight').value?$('mheight').value/100:null,kind:$('mkind').value});r.readAsDataURL(f)};

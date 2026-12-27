@@ -1,7 +1,7 @@
 # The lab: a better simulator for X-Mem tasks
 
-`galaxea_sim/lab` is a second environment next to `KittingEnv`. It uses the same robots, planner and G0.5 link, on
-SAPIEN 3.0.3.
+`galaxea_sim/lab` is a second environment next to `KittingEnv`. It uses the same planner and G0.5 link, on SAPIEN 3.0.3,
+and adds seven robots to the R1 Lite and R1 Pro.
 
 ![The same kitting layout, before on top and after below](lab_before_after.webp)
 
@@ -43,7 +43,8 @@ python -m galaxea_sim.lab replay --check path/to/demo_*.h5                     #
 python -m galaxea_sim.lab import-mesh mug.glb --height 0.1 --mass 0.3
 python -m galaxea_sim.lab objects
 python -m galaxea_sim.lab bench                                                # physics checks. --old for KittingEnv
-python -m pytest tests/test_lab.py
+python -m galaxea_sim.lab robots                                               # list the robots
+python -m pytest tests/test_lab.py tests/test_robots.py
 ```
 
 Each batch gets a folder in `runs/`: `summary.json`, `episodes.csv`, and per episode `episode.h5`, `result.json` and
@@ -53,6 +54,64 @@ Each batch gets a folder in `runs/`: `summary.json`, `episodes.csv`, and per epi
 
 A scene is a YAML file in `galaxea_sim/lab/scenes`. See `xmem_kit.yaml` for all the parts, including an order card that
 is taken away during the episode, which is what makes the task need memory.
+
+## Robots
+
+![All nine robots](lab_robots.webp)
+
+| `--robot` | Robot | Kind | Name in G0.5 | Its own scene |
+|---|---|---|---|---|
+| `r1lite`, `r1pro` | Galaxea R1 Lite, R1 Pro | wheeled humanoid | `galaxea_r1lite`, `galaxea_r1pro` | `xmem_kit` |
+| `franka` | Franka FR3, Robotiq gripper | one arm | `Droid_Franka` | `stack`: a three-cube tower |
+| `widowx` | WidowX 250S | one arm | `Bridge` | `tidy`: loose things into a bin |
+| `yam` | I2RT YAM pair | two arms | `bimanual_yam` | `pass_over`: one hand passes a baton to the other |
+| `ur5` | UR5e pair, Robotiq grippers | two arms | `robomindv2_UR5` | `two_hand_carry`: both hands carry a beam |
+| `galbot` | Galbot G1 | wheeled humanoid | `robocoin_galbot_g1` | `table_to_low`: drives, turns and crouches to a low stool |
+| `agibot` | AgiBot G1 | wheeled humanoid | `robocoin_agibot_g1` | `low_to_table`: bends to a low stool, brings the can back |
+| `tienkung` | TienKung 2.0 Pro | legged humanoid | `robomindv2_Tienkung_gripper` | `side_to_side`: turns at the waist and bends its knees |
+
+The last seven are built on your computer from their makers' own files. Do this once (it downloads the models):
+
+```bash
+uv pip install -e ".[robots]"
+python -m galaxea_sim.lab robots --build           # or name some: --build franka yam
+python -m galaxea_sim.lab rollout --scene pass_over
+python -m galaxea_sim.lab rollout --scene cube_bowl --robot agibot
+```
+
+In the studio, pick a robot next to the scene list.
+
+**Actions.** Every robot takes left arm joints, left gripper, right arm joints, right gripper. A single arm is the right
+arm. Robots with a moving body also take the body joints at the end: `env.body_joints(x=.., yaw=.., height=.., lean=..)`
+makes them. Leave them out and the body holds still.
+
+**What is not exact.** Check these before using a robot for more than a demonstration:
+
+- Start poses are the average joint angles in G0.5's own data. Camera positions are estimates, except the R1 Lite's.
+- `ur5`: G0.5's data does not say how the arms are mounted. Hanging from a beam is worked out from the average angles.
+- `tienkung`: the maker's file ends at the wrist, so it has a Robotiq gripper on a short adapter. Its feet are held to the
+  floor: it cannot step or fall. Three right-arm joints turn the other way in G0.5's data (`policy_sign`).
+- Wheeled bases slide on rails. Wheels do not roll on the floor.
+- Every gripper is driven as two parallel fingers with the lab's 40 N limit. The linkage bars only follow along.
+- An arm does not collide with its own body in the physics. The planner does avoid it.
+
+**G0.5.** `franka` runs on the published `g05-droid` weights. With no extra training it put the red cube in
+the basket in 2 of 10 layouts (`cube_bowl`, seeds 1-10, 24 s limit). It usually goes to the cube and misses the grasp.
+Seeds 1-3 were also used to choose the camera settings, and one of the 2 successes is seed 3. The room camera is a guess:
+two other placements and lenses got 0 of 9 on seeds 21-25 (a tenth run gave no result). The wrist view is sent
+upside down because that brought the hand closer to the cube in 4 of 5 comparisons, which suggests the real camera is
+mounted that way. The server handles one simulator at a time. The other six robots need
+their own data settings (cameras, joint order, scaling) before G0.5 can drive them: `g05-base` was published with settings
+for the R1 robots only.
+
+```bash
+bash xmem/up.sh --robot franka --server-only
+python -m galaxea_sim.lab rollout --scene stack --policy g05
+```
+
+**Licenses.** The built robots are not in this repository. Franka, WidowX, YAM, UR5e and Robotiq come from MuJoCo
+Menagerie (Apache-2.0, BSD, MIT), Galbot is Apache-2.0, and AgiBot's meshes are CC BY-NC-SA 4.0 (**no commercial use**).
+TienKung's repository states no license, so do not pass its files on.
 
 ## What changed in the physics
 

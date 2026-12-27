@@ -4,9 +4,11 @@ import json
 import sys
 from pathlib import Path
 
+from .robots import SPECS
+
 
 def main():
-    ap = argparse.ArgumentParser(prog="python -m galaxea_sim.lab", description="Tabletop lab simulator for the R1 Lite and R1 Pro")
+    ap = argparse.ArgumentParser(prog="python -m galaxea_sim.lab", description="Lab simulator for robots that G0.5 knows")
     sub = ap.add_subparsers(dest="cmd", required=True)
     quality = dict(choices=("fast", "high", "film"), default="high", help="fast: rasterized. high: ray traced. film: ray traced for final videos")
 
@@ -19,7 +21,7 @@ def main():
 
     p = sub.add_parser("rollout", help="run a batch of episodes and save data, videos and a summary")
     p.add_argument("--scene", required=True, help="scene name, .yaml path, or kitting:<scene>:<layout>")
-    p.add_argument("--robot", choices=("r1lite", "r1pro"), help="override the scene's robot")
+    p.add_argument("--robot", choices=tuple(SPECS), help="override the scene's robot")
     p.add_argument("--instruction", help="default: the scene's own")
     p.add_argument("--policy", choices=("scripted", "g05"), default="scripted")
     p.add_argument("--episodes", type=int, default=10)
@@ -51,6 +53,8 @@ def main():
     p.add_argument("--friction", type=float, default=0.6)
 
     sub.add_parser("objects", help="list the catalog and scenes")
+    p = sub.add_parser("robots", help="list the robots, or build the ones made from other makers' models")
+    p.add_argument("--build", nargs="*", metavar="NAME", help="download the models and build these robots (default: all)")
     p = sub.add_parser("bench", help="physics checks")
     p.add_argument("--old", action="store_true", help="the original KittingEnv instead")
     args = ap.parse_args()
@@ -96,6 +100,16 @@ def main():
         for s in catalog().values():
             print(f"{s.id:22} {s.kind:10} {s.mass:5.2f} kg  {s.name}")
         print("scenes:", ", ".join(list_scenes()), "and kitting:<0-9>:<0-4>")
+    elif args.cmd == "robots":
+        from .robot_build import BUILDERS, build, built, fetch
+        if args.build is not None:
+            if unknown := set(args.build) - set(BUILDERS):
+                sys.exit(f"cannot build {', '.join(sorted(unknown))}. Choose from {', '.join(BUILDERS)}")
+            fetch()
+            for name in args.build or BUILDERS:
+                build(name)
+        for r in SPECS.values():
+            print(f"{r.name:10} {r.label:28} {r.kind:18} G0.5: {r.embodiment:28} {'' if r.name not in BUILDERS or built(r.name) else 'not built'}".rstrip())
     elif args.cmd == "bench":
         from .bench import run
         print(json.dumps(run(args.old), indent=2))

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Start the G0.5 policy server, and (unless --real) the simulator with its web page.
 #
-# Usage: bash GalaxeaManipSim/xmem/up.sh [--robot r1lite|r1pro] [--real | --server-only] [--gpu N]
+# Usage: bash GalaxeaManipSim/xmem/up.sh [--robot r1lite|r1pro|franka] [--real | --server-only] [--gpu N]
 #                                        [--port 8765] [--web-port 8000] [--max-steps 1200]
-#   --robot      embodiment for both the server and the sim (default r1lite)
+#   --robot      embodiment for both the server and the sim (default r1lite). franka is for the lab only: use --server-only
 #   --real       start only the policy server and print how to connect a real robot to it
 #   --server-only  start only the policy server (e.g. for xmem/collect_kitting.py)
 #   --gpu        GPU index for the server (default: the GPU with the most free memory)
@@ -34,12 +34,16 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option: $1" >&2; usage 1 ;;
   esac
 done
-case "$ROBOT" in r1lite|r1pro) ;; *) die "--robot must be r1lite or r1pro" ;; esac
+case "$ROBOT" in
+  r1lite|r1pro) EMBODIMENT="galaxea_$ROBOT" WEIGHTS=g05-base ;;
+  franka) EMBODIMENT=Droid_Franka WEIGHTS=g05-droid; [ "$SERVER_ONLY" = 1 ] || die "--robot franka needs --server-only" ;;
+  *) die "--robot must be r1lite, r1pro or franka" ;;
+esac
 
 SIM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="$(dirname "$SIM")"
 VLA="$ROOT/GalaxeaVLA"
-CKPT="$VLA/checkpoints/g05-base/checkpoints/model_state_dict.pt"
+CKPT="$VLA/checkpoints/$WEIGHTS/checkpoints/model_state_dict.pt"
 LOGS="$ROOT/logs"
 
 [ -x "$VLA/.venv/bin/python" ] || die "VLA environment missing; run: bash $SIM/xmem/setup.sh"
@@ -87,7 +91,7 @@ SERVER_LOG="$LOGS/server-$ROBOT.log"
 echo "Starting G0.5 policy server ($ROBOT) on GPU $GPU, 127.0.0.1:$PORT (1-2 min)... log: $SERVER_LOG"
 (cd "$VLA" && CUDA_VISIBLE_DEVICES="$GPU" PYTHONPATH=src:scripts exec setsid .venv/bin/python \
   "$SIM/xmem/serve_policy_5090.py" --ckpt_path "$CKPT" --host 127.0.0.1 --port "$PORT" \
-  "eval_embodiment=galaxea_$ROBOT" model.model_arch.attn_implementation=sdpa \
+  "eval_embodiment=$EMBODIMENT" model.model_arch.attn_implementation=sdpa \
   model.model_arch.discrete_action=true model.model_arch.continuous_action=false) >"$SERVER_LOG" 2>&1 &
 PIDS+=($!)
 wait_for "${PIDS[0]}" "$SERVER_LOG" "Policy server listening" 600

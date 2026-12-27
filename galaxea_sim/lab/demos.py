@@ -38,6 +38,7 @@ class Demo:
     qvel: object = None
     velocities: dict = field(default_factory=dict)
     init_qpos: object = None
+    body_cmd: object = None         # robots with a moving body
 
     def __len__(self):
         return len(self.qpos)
@@ -46,6 +47,8 @@ class Demo:
         sim = dict(robot_qpos=self.qpos[t], object_velocity={k: v[t] for k, v in self.velocities.items()})
         if self.qvel is not None:
             sim["robot_qvel"] = self.qvel[t]
+        if self.body_cmd is not None:
+            sim["body_cmd"] = self.body_cmd[t]
         return {k: v[t] for k, v in self.objects.items()}, sim, {k: v[t] for k, v in self.commands.items()}
 
 
@@ -81,9 +84,11 @@ def load_demo(path):
         stored_actions = f["action"][()] if "action" in f else None
     commands = {k: v for k, v in commands.items() if k.endswith("position_cmd")}
     actions = np.concatenate([commands[f"{s}_arm_{part}_position_cmd"] for s in SIDES for part in ("joint", "gripper")], 1)
-    common = dict(path=path, commands=commands, prompts=prompts, qvel=sim.get("robot_qvel"), velocities=sim.get("object_velocity", {}))
+    common = dict(path=path, commands=commands, prompts=prompts, qvel=sim.get("robot_qvel"), body_cmd=sim.get("body_cmd"), velocities=sim.get("object_velocity", {}))
     if attrs.get("format") == "xmem-lab-1":
         info, meta = json.loads(attrs["reset_info_json"]), json.loads(attrs["meta_json"])
+        if "body_cmd" in sim:
+            actions = np.concatenate([actions, sim["body_cmd"]], 1)
         return Demo(robot=meta["robot"], kind="lab", instruction=meta["instruction"], reset_info=info, objects=objects,
                     qpos=sim["robot_qpos"], actions=actions[1:], first=1, success=meta["result"]["success"], **common)
     arm_dof = observed["left_arm_joint_position"].shape[1]
@@ -182,7 +187,8 @@ def composite(env, caption="", width=1280, detail=True):
     canvas.paste(main, (0, bar))
     draw, font = ImageDraw.Draw(canvas), ImageFont.load_default(size=19)
     h = main.height // 3
-    for i, (label, name) in enumerate((("head", "head"), ("left wrist", "left_hand"), ("right wrist", "right_hand"))) if detail else ():
+    labels = dict(head="head" if len(env.arm_sides) == 2 else "room", left_hand="left wrist", right_hand="right wrist" if len(env.arm_sides) == 2 else "wrist")
+    for i, (name, label) in enumerate((c.name, labels.get(c.name, c.name)) for c in env.cameras) if detail else ():
         im = Image.fromarray(env.picture(name))
         im.thumbnail((side - 6, h - 6), Image.LANCZOS)
         spot = (main.width + 6, bar + i * h + (h - im.height) // 2)
