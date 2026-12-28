@@ -100,13 +100,27 @@ the basket in 2 of 10 layouts (`cube_bowl`, seeds 1-10, 24 s limit). It usually 
 Seeds 1-3 were also used to choose the camera settings, and one of the 2 successes is seed 3. The room camera is a guess:
 two other placements and lenses got 0 of 9 on seeds 21-25 (a tenth run gave no result). The wrist view is sent
 upside down because that brought the hand closer to the cube in 4 of 5 comparisons, which suggests the real camera is
-mounted that way. The server handles one simulator at a time. The other six robots need
-their own data settings (cameras, joint order, scaling) before G0.5 can drive them: `g05-base` was published with settings
-for the R1 robots only.
+mounted that way. The server handles one simulator at a time.
+
+`yam` runs on the published `g05-base` weights. With no extra training it put the red cube in the basket in 2 of 10
+layouts (`cube_bowl`, seeds 11-20, 40 s limit; 95% range 6-51%). Settings were chosen on seeds 1-4, which are not in that
+score. It picked the cube up in 9 of the 10. Two failures left the cube standing on the basket's rim. The number depends on these choices:
+
+- Settings: `g05-base` has the YAM scaling numbers but no published YAM settings. Joint order, cameras and scaling mode are
+  copied from the R1 Lite's.
+- Standing still: G0.5 often plans no motion from the start pose. The server draws up to 16 plans and takes the first that
+  moves (`G05_PLANS`, 1 for the other robots). This is a workaround, not how G0.5 is meant to be run.
+- Grip: in the YAM data the gripper command is the measured opening, so holding is commanded with almost no force, and the
+  cube slipped out. While both fingers touch an object, the lab closes 8 mm per finger further (`squeeze`).
+- Speed: the data is 30 Hz and the lab 15 Hz, so each step plays two of G0.5's actions.
+- Start pose and cameras are matched by eye to public recordings of YAM pairs.
+
+The other five new robots need their own data settings (cameras, joint order, scaling) before G0.5 can drive them.
 
 ```bash
-bash xmem/up.sh --robot franka --server-only
+bash xmem/up.sh --robot franka --server-only   # or --robot yam
 python -m galaxea_sim.lab rollout --scene stack --policy g05
+python -m galaxea_sim.lab rollout --scene cube_bowl --robot yam --policy g05 --episodes 10 --seed 11 --max-steps 600
 ```
 
 **Licenses.** The built robots are not in this repository. Franka, WidowX, YAM, UR5e and Robotiq come from MuJoCo

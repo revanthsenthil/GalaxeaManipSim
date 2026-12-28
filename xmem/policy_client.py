@@ -15,7 +15,11 @@ PARTS = ("left_arm", "left_gripper", "right_arm", "right_gripper")
 # How each kind of robot is described to G0.5: image name -> camera (None: a black image), parts, value of an open gripper,
 # images the real camera takes upside down, width images are shrunk to, and the most a joint may be told to move in one step (what the real DROID controller allows).
 R1 = dict(images=dict(head_rgb="head", left_wrist_rgb="left_hand", right_wrist_rgb="right_hand"), sides=("left", "right"), open=100.0)
-LAYOUTS = dict(Droid_Franka=dict(images=dict(exterior_image="head", wrist_image="right_hand", dummy_wrist_right=None),
+# per_step: actions G0.5 plans per control step (YAM pairs were recorded at 30 Hz, the simulator is controlled at 15 Hz)
+# squeeze: in the YAM data the gripper's command is its measured opening, so holding something is commanded with hardly any
+# force. While both fingers touch an object and G0.5 does not ask to open (by 2 mm), close by this much more, m per finger.
+LAYOUTS = dict(bimanual_yam=dict(R1, open=1.0, frequency=30, per_step=2, squeeze=0.008),
+               Droid_Franka=dict(images=dict(exterior_image="head", wrist_image="right_hand", dummy_wrist_right=None),
                                  sides=("right",), open=1.0, upside_down=("wrist_image",), width=320, max_step=0.2, frequency=15))
 
 
@@ -89,13 +93,20 @@ class G05Policy:
 
     def act(self, env, prompt):
         """One control step. Returns (env action, observation sent to G0.5 or None, G0.5's raw action dict)."""
-        obs = self.observation(env, prompt) if self.need_obs else None
-        self.ws.send(packb(obs or {}))
-        resp = unpackb(self.ws.recv())
-        if "error" in resp:
-            raise RuntimeError(resp["error"].get("message", resp["error"]))
-        self.need_obs = resp.get("need_obs", True)
-        action = resp["action"]
+        obs = None
+        for _ in range(self.layout.get("per_step", 1)):
+            new = self.observation(env, prompt) if self.need_obs else None
+            obs = new or obs
+            self.ws.send(packb(new or {}))
+            resp = unpackb(self.ws.recv())
+            if "error" in resp:
+                raise RuntimeError(resp["error"].get("message", resp["error"]))
+            self.need_obs = resp.get("need_obs", True)
+            self._follow(env, resp["action"])
+        return np.concatenate([self.command[p] for p in PARTS]), obs, resp["action"]
+
+    def _follow(self, env, action):
+        """Take over the parts G0.5 commands. A part it leaves out keeps its last command."""
         for side in self.layout["sides"]:
             arm, grip = f"{side}_arm", f"{side}_gripper"
             if arm in action:
@@ -106,5 +117,9 @@ class G05Policy:
                 self.command[arm] = goal
             if grip in action:
                 g = float(np.asarray(action[grip]).reshape(-1)[0])
-                self.command[grip] = np.array([np.clip(g / self.layout["open"], 0.0, 1.0) * self.opening(env, side)])
-        return np.concatenate([self.command[p] for p in PARTS]), obs, action
+                goal = np.clip(g / self.layout["open"], 0.0, 1.0) * self.opening(env, side)
+                if "squeeze" in self.layout:
+                    now = env.robot.get_qpos()[getattr(env, f"{side}_gripper_joint_indices")[0]]
+                    if goal < now + 0.002 and env.pinched(side):
+                        goal = max(min(goal, now) - self.layout["squeeze"], 0.0)
+                self.command[grip] = np.array([goal])

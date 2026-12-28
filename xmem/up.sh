@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Start the G0.5 policy server, and (unless --real) the simulator with its web page.
 #
-# Usage: bash GalaxeaManipSim/xmem/up.sh [--robot r1lite|r1pro|franka] [--real | --server-only] [--gpu N]
+# Usage: bash GalaxeaManipSim/xmem/up.sh [--robot r1lite|r1pro|franka|yam] [--real | --server-only] [--gpu N]
 #                                        [--port 8765] [--web-port 8000] [--max-steps 1200]
-#   --robot      embodiment for both the server and the sim (default r1lite). franka is for the lab only: use --server-only
+#   --robot      embodiment for both the server and the sim (default r1lite). franka and yam are for the lab only: use --server-only
 #   --real       start only the policy server and print how to connect a real robot to it
 #   --server-only  start only the policy server (e.g. for xmem/collect_kitting.py)
 #   --gpu        GPU index for the server (default: the GPU with the most free memory)
@@ -15,6 +15,7 @@
 # Run setup.sh first. Logs go to xmem/logs/.
 set -euo pipefail
 
+DISCRETE=true CONTINUOUS=false EXTRA=()
 ROBOT=r1lite REAL=0 SERVER_ONLY=0 GPU="" PORT=8765 WEB_PORT=8000 MAX_STEPS=1200
 MIN_FREE_MIB=16000  # G0.5 server uses ~16.5 GB
 
@@ -37,7 +38,10 @@ done
 case "$ROBOT" in
   r1lite|r1pro) EMBODIMENT="galaxea_$ROBOT" WEIGHTS=g05-base ;;
   franka) EMBODIMENT=Droid_Franka WEIGHTS=g05-droid; [ "$SERVER_ONLY" = 1 ] || die "--robot franka needs --server-only" ;;
-  *) die "--robot must be r1lite, r1pro or franka" ;;
+  # YAM pairs: the flow head (the other one leaves out the grippers), no written reasoning (3x slower), up to 16 tries for a plan that moves
+  yam) EMBODIMENT=bimanual_yam WEIGHTS=g05-base DISCRETE=false CONTINUOUS=true EXTRA=(model.model_arch.predict_cot=false); export G05_PLANS="${G05_PLANS:-16}"
+       [ "$SERVER_ONLY" = 1 ] || die "--robot yam needs --server-only" ;;
+  *) die "--robot must be r1lite, r1pro, franka or yam" ;;
 esac
 
 SIM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -92,7 +96,7 @@ echo "Starting G0.5 policy server ($ROBOT) on GPU $GPU, 127.0.0.1:$PORT (1-2 min
 (cd "$VLA" && CUDA_VISIBLE_DEVICES="$GPU" PYTHONPATH=src:scripts exec setsid .venv/bin/python \
   "$SIM/xmem/serve_policy_5090.py" --ckpt_path "$CKPT" --host 127.0.0.1 --port "$PORT" \
   "eval_embodiment=$EMBODIMENT" model.model_arch.attn_implementation=sdpa \
-  model.model_arch.discrete_action=true model.model_arch.continuous_action=false) >"$SERVER_LOG" 2>&1 &
+  "model.model_arch.discrete_action=$DISCRETE" "model.model_arch.continuous_action=$CONTINUOUS" ${EXTRA[@]+"${EXTRA[@]}"}) >"$SERVER_LOG" 2>&1 &
 PIDS+=($!)
 wait_for "${PIDS[0]}" "$SERVER_LOG" "Policy server listening" 600
 echo "Policy server ready."

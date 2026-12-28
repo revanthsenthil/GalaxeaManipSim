@@ -538,6 +538,16 @@ class LabEnv(KittingEnv):
                 held.update(names)
         return held
 
+    def pinched(self, side):
+        """Whether both fingers of this hand touch the same object."""
+        touching = [set(), set()]
+        for contact in self._scene.get_contacts() if self._contacts_valid else []:
+            names = [b.entity.name for b in contact.bodies]
+            for k in (0, 1):
+                if (finger := f"{side}_gripper_finger_link{k + 1}") in names and any(np.linalg.norm(p.impulse) > 0 for p in contact.points):
+                    touching[k].add(names[1 - names.index(finger)])
+        return bool(touching[0] & touching[1])
+
     def goal_met(self, goal, held=None):
         """in: the object's center is inside the container's walls and its lowest corner is below the rim.
         on: it rests on the slot or object with its center over it. Either way no gripper may touch it."""

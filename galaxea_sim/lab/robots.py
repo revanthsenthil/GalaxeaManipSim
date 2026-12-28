@@ -27,6 +27,7 @@ class RobotSpec:
     head: tuple = ()                 # mount link (None: the room), eye, look at (world, at the home pose), vertical field of view in deg
     wrist: tuple = (-0.075, 0.075)   # wrist camera: along the fingers and above them, from the hand frame, m
     wrist_fov: float = 62            # vertical, deg
+    open_start: bool = False         # start with open grippers
     policy_sign: dict = field(default_factory=dict)  # side -> per joint sign between this model and G0.5's data
     obstacle_x: tuple = (0.25, 0.85)  # the part of the table the planner must avoid, from the robot outwards
     view: tuple = ((0.95, -0.95, 0.62), (-0.22, 0.03, 0.10), 42)  # room camera: eye and look-at from the table center, field of view
@@ -45,6 +46,7 @@ def _mirror(q, signs):
 
 
 ROOM = ((1.45, -1.75, 0.75), (-0.38, 0.05, 0.02), 40)  # further back, to see a whole robot
+_YAM = [0.0, 0.02, 0.05, -0.10, 0.0, 0.0]
 _UR = [-1.17, -1.76, -1.66, -1.70, -1.00, -0.43]
 _GALBOT = [1.53, -1.31, -0.54, -1.98, 0.05, 0.15, -0.06]
 _AGIBOT = [-1.35, 0.76, 0.61, -0.99, 1.02, 1.30, -0.18]
@@ -57,8 +59,8 @@ SPECS = {s.name: s for s in (
     RobotSpec("widowx", "WidowX 250S", "single arm", "Bridge", home=dict(right=[0.0, -0.75, 0.75, 0.0, 1.25, 0.0]),
               head=(None, (0.12, -0.40, 1.28), (0.50, 0.0, 0.78), 50), wrist=(-0.06, 0.065), obstacle_x=(0.36, 0.85)),
     RobotSpec("yam", "I2RT YAM pair", "two arms", "bimanual_yam",
-              home=dict(left=[0.0, 1.40, 1.20, -0.75, 0.0, 0.0], right=[0.0, 1.40, 1.20, -0.75, 0.0, 0.0]),
-              head=(None, (0.02, 0.0, 1.45), (0.50, 0.0, 0.76), 60), wrist=(-0.05, 0.115)),
+              # start folded, cameras as in the pictures of allenai's YAM recordings (30 Hz), which G0.5 most likely learned from
+              home=dict(left=_YAM, right=_YAM), head=(None, (0.46, 0.0, 1.48), (0.48, 0.0, 0.75), 54), wrist=(0.0, 0.07), wrist_fov=58, open_start=True),
     RobotSpec("ur5", "UR5e pair + Robotiq 2F-85", "two arms", "robomindv2_UR5",
               home=dict(left=_UR, right=[1.17, -np.pi + 1.76, 1.66, -np.pi + 1.70, 1.00, 0.43]),
               head=(None, (-0.02, 0.0, 1.50), (0.50, 0.0, 0.76), 60), view=ROOM),
@@ -155,6 +157,9 @@ class LabRobot(BimanualRobot):
 
     def home_qpos(self, names):
         at = {f"{s}_arm_joint{i}": q for s in self.sides for i, q in enumerate(self.spec.home[s], 1)}
+        if self.spec.open_start:
+            for g in self.grippers.values():
+                at.update({f["joint"]: g["max_open"] * sign for f, sign in zip(g["fingers"], self.gripper_finger_sign)})
         if self.body:
             at.update(self.body.joints())
         return [float(at.get(n, 0.0)) for n in names]

@@ -86,6 +86,41 @@ def test_g05_gets_droid_shaped_input():
     assert -1e-6 <= obs["state"]["right_gripper"][0] <= 1 and obs["embodiment_type"] == "Droid_Franka"
 
 
+def test_g05_gets_yam_shaped_input_and_two_actions_per_step():
+    if not built("yam"):
+        pytest.skip("yam is not built")
+    sys.path.insert(0, str(Path(__file__).parents[1] / "xmem"))
+    from policy_client import G05Policy, packb, unpackb
+    env = LabEnv("cube_bowl", quality="fast", robot="yam")
+    policy = G05Policy("ws://unused", env.embodiment)
+    sent = []
+
+    class Server:
+        def send(self, message):
+            sent.append(unpackb(message))
+
+        def recv(self):
+            if "__reset__" in sent[-1]:
+                return packb({"__reset__": True})
+            k = sum("__reset__" not in m for m in sent)
+            return packb(dict(action=dict(left_arm=np.full(6, 0.1 * k), left_gripper=np.array([0.5])), need_obs=False))
+
+    policy.ws = Server()
+    policy.reset(env)
+    action, obs, _ = policy.act(env, "x")
+    assert obs["frequency"] == 30 and set(obs["images"]) == {"head_rgb", "left_wrist_rgb", "right_wrist_rgb"}
+    assert all(obs["state"][f"{s}_gripper"][0] > 0.95 for s in ("left", "right"))  # YAM recordings start with open grippers
+    assert np.allclose(action[:6], 0.2) and np.isclose(action[6], 0.5 * env.max_open[0])
+    assert np.allclose(action[7:], env.hold_action[7:])  # what G0.5 leaves out stays as it was
+    now = env.robot.get_qpos()[env.left_gripper_joint_indices[0]]
+    env.pinched = lambda side: True  # holding something: squeeze, unless G0.5 wants to open
+    policy._follow(env, dict(left_gripper=np.array([now / env.max_open[0]])))
+    assert np.isclose(policy.command["left_gripper"][0], now - 0.008, atol=1e-6)
+    env.robot.get_qpos = lambda: np.zeros(len(env.init_qpos))
+    policy._follow(env, dict(left_gripper=np.array([0.5])))
+    assert np.isclose(policy.command["left_gripper"][0], 0.5 * env.max_open[0])
+
+
 def test_bad_stand_and_view_are_refused():
     for bad, match in ((dict(robot="franka", stand=dict(x=0)), "stand"), (dict(robot="tienkung", stand=dict(yaw=1)), "stand"), (dict(view=[1, 2, 3]), "view")):
         with pytest.raises(ValueError, match=match):
