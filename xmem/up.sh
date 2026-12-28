@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Start the G0.5 policy server, and (unless --real) the simulator with its web page.
 #
-# Usage: bash GalaxeaManipSim/xmem/up.sh [--robot r1lite|r1pro|franka|yam] [--real | --server-only] [--gpu N]
+# Usage: bash GalaxeaManipSim/xmem/up.sh [--robot NAME] [--real | --server-only] [--gpu N]
 #                                        [--port 8765] [--web-port 8000] [--max-steps 1200]
-#   --robot      embodiment for both the server and the sim (default r1lite). franka and yam are for the lab only: use --server-only
+#   --robot      embodiment for both the server and the sim: r1lite (default) or r1pro. For the lab only, with --server-only:
+#                franka, yam, widowx, ur5, galbot, agibot, tienkung
 #   --real       start only the policy server and print how to connect a real robot to it
 #   --server-only  start only the policy server (e.g. for xmem/collect_kitting.py)
 #   --gpu        GPU index for the server (default: the GPU with the most free memory)
@@ -20,7 +21,7 @@ ROBOT=r1lite REAL=0 SERVER_ONLY=0 GPU="" PORT=8765 WEB_PORT=8000 MAX_STEPS=1200
 MIN_FREE_MIB=16000  # G0.5 server uses ~16.5 GB
 
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
-usage() { sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -38,10 +39,13 @@ done
 case "$ROBOT" in
   r1lite|r1pro) EMBODIMENT="galaxea_$ROBOT" WEIGHTS=g05-base ;;
   franka) EMBODIMENT=Droid_Franka WEIGHTS=g05-droid; [ "$SERVER_ONLY" = 1 ] || die "--robot franka needs --server-only" ;;
-  # YAM pairs: the flow head (the other one leaves out the grippers), no written reasoning (3x slower), up to 16 tries for a plan that moves
-  yam) EMBODIMENT=bimanual_yam WEIGHTS=g05-base DISCRETE=false CONTINUOUS=true EXTRA=(model.model_arch.predict_cot=false); export G05_PLANS="${G05_PLANS:-16}"
-       [ "$SERVER_ONLY" = 1 ] || die "--robot yam needs --server-only" ;;
-  *) die "--robot must be r1lite, r1pro, franka or yam" ;;
+  # the flow head (the other one leaves out the YAMs' grippers), no written reasoning (3x slower), up to 16 tries for a plan that moves
+  yam|widowx|ur5|galbot|agibot|tienkung)
+       case "$ROBOT" in yam) EMBODIMENT=bimanual_yam ;; widowx) EMBODIMENT=Bridge ;; ur5) EMBODIMENT=robomindv2_UR5 ;; tienkung) EMBODIMENT=robomindv2_Tienkung_gripper ;;
+         *) EMBODIMENT="robocoin_${ROBOT}_g1" ;; esac
+       WEIGHTS=g05-base DISCRETE=false CONTINUOUS=true EXTRA=(model.model_arch.predict_cot=false); export G05_PLANS="${G05_PLANS:-16}"
+       [ "$SERVER_ONLY" = 1 ] || die "--robot $ROBOT needs --server-only" ;;
+  *) die "--robot must be r1lite, r1pro, franka, yam, widowx, ur5, galbot, agibot or tienkung" ;;
 esac
 
 SIM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

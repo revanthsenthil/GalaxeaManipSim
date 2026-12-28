@@ -115,10 +115,25 @@ score. It picked the cube up in 9 of the 10. Two failures left the cube standing
 - Speed: the data is 30 Hz and the lab 15 Hz, so each step plays two of G0.5's actions.
 - Start pose and cameras are matched by eye to public recordings of YAM pairs.
 
-The other five new robots need their own data settings (cameras, joint order, scaling) before G0.5 can drive them.
+The other five can be connected to G0.5 too, but it does not do the task on any of them. All use `g05-base`: Galaxea lists
+no tuned weights for them. Settings are inferred from the scaling numbers and copied from the Galaxea robots.
+
+| Robot | Result | What it does |
+|---|---|---|
+| `ur5` | 0 of 10 (`cube_bowl`, seeds 11-20, 40 s; 95% range 0-28%) | reaches for the cube and closes in the wrong place |
+| `galbot` | 0 of 2 at lifting a lone cube | comes within 6-9 cm (tried with open grippers at the start, which is not the setting now) |
+| `tienkung` | 0 of 2 at lifting a lone cube | stays about 10 cm away |
+| `widowx` | 0 of 2 at lifting a lone cube | stays about 18 cm away. It is given hand positions, not joint angles |
+| `agibot` | 0 of 2 at lifting a lone cube | barely moves, with either of its two sets of scaling numbers |
+
+Only the UR5 number is a score. The others are quick tries, and a wrong setting could still be part of the reason.
+
+**Training G0.5.** `xmem/record_demos.py`, `demos_to_lerobot.py`, `yam_training.py` and `finetune.py`, in that order. A trial
+on one A100 used 66 GB at batch 8 and 1.76 s a step. Repeating the same 4 batches took the loss from 3.4 to 0.005, which
+shows that the pipeline works, not that the robot gets better.
 
 ```bash
-bash xmem/up.sh --robot franka --server-only   # or --robot yam
+bash xmem/up.sh --robot franka --server-only   # or yam, ur5, widowx, galbot, agibot, tienkung
 python -m galaxea_sim.lab rollout --scene stack --policy g05
 python -m galaxea_sim.lab rollout --scene cube_bowl --robot yam --policy g05 --episodes 10 --seed 11 --max-steps 600
 ```

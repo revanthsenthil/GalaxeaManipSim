@@ -121,6 +121,30 @@ def test_g05_gets_yam_shaped_input_and_two_actions_per_step():
     assert np.isclose(policy.command["left_gripper"][0], 0.5 * env.max_open[0])
 
 
+@pytest.mark.parametrize("robot", ["yam", "widowx", "ur5", "galbot", "agibot", "tienkung"])
+def test_g05_told_to_stay_put_keeps_the_robot_still(robot):
+    """The state sent to G0.5, sent back as its action, must be the pose the robot is in: same units, signs and gripper range."""
+    if not built(robot):
+        pytest.skip(f"{robot} is not built")
+    sys.path.insert(0, str(Path(__file__).parents[1] / "xmem"))
+    from policy_client import G05Policy, HandPose
+    env = LabEnv("cube_bowl", quality="fast", robot=robot)
+    policy = G05Policy("ws://unused", env.embodiment)
+    policy.command, policy.hand = {}, HandPose(env) if robot == "widowx" else None
+    qpos = env.robot.get_qpos()
+    for side in policy.layout["sides"]:
+        policy.command[f"{side}_arm"] = qpos[getattr(env, f"{side}_arm_joint_indices")].copy()
+        policy.command[f"{side}_gripper"] = np.zeros(1)
+    state = policy.observation(env, "x")["state"]
+    low = policy.layout.get("closed", 0.0)
+    for side in policy.layout["sides"]:
+        assert min(low, policy.layout["open"]) - 0.02 <= state[f"{side}_gripper"][0] <= max(low, policy.layout["open"]) + 0.02
+    policy._follow(env, {k: v.copy() for k, v in state.items()})
+    for side in policy.layout["sides"]:
+        assert np.allclose(policy.command[f"{side}_arm"], qpos[getattr(env, f"{side}_arm_joint_indices")], atol=0.01)
+        assert np.isclose(policy.command[f"{side}_gripper"][0], qpos[getattr(env, f"{side}_gripper_joint_indices")[0]], atol=1e-3)
+
+
 def test_bad_stand_and_view_are_refused():
     for bad, match in ((dict(robot="franka", stand=dict(x=0)), "stand"), (dict(robot="tienkung", stand=dict(yaw=1)), "stand"), (dict(view=[1, 2, 3]), "view")):
         with pytest.raises(ValueError, match=match):

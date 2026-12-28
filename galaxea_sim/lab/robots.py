@@ -27,7 +27,7 @@ class RobotSpec:
     head: tuple = ()                 # mount link (None: the room), eye, look at (world, at the home pose), vertical field of view in deg
     wrist: tuple = (-0.075, 0.075)   # wrist camera: along the fingers and above them, from the hand frame, m
     wrist_fov: float = 62            # vertical, deg
-    open_start: bool = False         # start with open grippers
+    open_start: bool = False         # start with open grippers, as in most of G0.5's data for the robot
     policy_sign: dict = field(default_factory=dict)  # side -> per joint sign between this model and G0.5's data
     obstacle_x: tuple = (0.25, 0.85)  # the part of the table the planner must avoid, from the robot outwards
     view: tuple = ((0.95, -0.95, 0.62), (-0.22, 0.03, 0.10), 42)  # room camera: eye and look-at from the table center, field of view
@@ -57,20 +57,20 @@ SPECS = {s.name: s for s in (
     RobotSpec("franka", "Franka FR3 + Robotiq 2F-85", "single arm", "Droid_Franka",
               home=dict(right=[0.0, 0.0, 0.0, -2.20, 0.0, 2.25, 0.0]), head=(None, (0.10, 0.62, 1.32), (0.50, 0.0, 0.80), 50)),
     RobotSpec("widowx", "WidowX 250S", "single arm", "Bridge", home=dict(right=[0.0, -0.75, 0.75, 0.0, 1.25, 0.0]),
-              head=(None, (0.12, -0.40, 1.28), (0.50, 0.0, 0.78), 50), wrist=(-0.06, 0.065), obstacle_x=(0.36, 0.85)),
+              head=(None, (0.12, -0.40, 1.28), (0.50, 0.0, 0.78), 50), wrist=(-0.06, 0.065), obstacle_x=(0.36, 0.85), open_start=True),
     RobotSpec("yam", "I2RT YAM pair", "two arms", "bimanual_yam",
               # start folded, cameras as in the pictures of allenai's YAM recordings (30 Hz), which G0.5 most likely learned from
               home=dict(left=_YAM, right=_YAM), head=(None, (0.46, 0.0, 1.48), (0.48, 0.0, 0.75), 54), wrist=(0.0, 0.07), wrist_fov=58, open_start=True),
     RobotSpec("ur5", "UR5e pair + Robotiq 2F-85", "two arms", "robomindv2_UR5",
               home=dict(left=_UR, right=[1.17, -np.pi + 1.76, 1.66, -np.pi + 1.70, 1.00, 0.43]),
-              head=(None, (-0.02, 0.0, 1.50), (0.50, 0.0, 0.76), 60), view=ROOM),
+              head=(None, (-0.02, 0.0, 1.50), (0.50, 0.0, 0.76), 60), view=ROOM, open_start=True),
     RobotSpec("galbot", "Galbot G1", "wheeled humanoid", "robocoin_galbot_g1", home=dict(left=_GALBOT, right=_mirror(_GALBOT, [-1] * 7)),
               body=dict(x=-0.12, height=1.05), head=("head_link2", (0.17, 0, 0.13), (0.50, 0.0, 0.76), 60), view=ROOM),
     RobotSpec("agibot", "AgiBot G1", "wheeled humanoid", "robocoin_agibot_g1", home=dict(left=_AGIBOT, right=_mirror(_AGIBOT, [-1] * 7)),
-              body=dict(x=-0.16, height=0.35, lean=0.3), head=("head_link2", None, (0.50, 0.0, 0.76), 60), view=ROOM),
+              body=dict(x=-0.16, height=0.35, lean=0.3), head=("head_link2", None, (0.50, 0.0, 0.76), 60), view=ROOM, open_start=True),
     RobotSpec("tienkung", "TienKung 2.0 Pro", "legged humanoid", "robomindv2_Tienkung_gripper",
               home=dict(left=_TIENKUNG, right=_mirror(_TIENKUNG, [1, -1, -1, 1, -1, 1, -1])), table=(0.5, 0.80),
-              policy_sign=dict(right=[-1, 1, 1, -1, 1, -1, 1]), body=dict(x=-0.05, height=0.95, lean=0.35), head=("camera_head_link", None, (0.50, 0.0, 0.81), 60), view=ROOM),
+              policy_sign=dict(right=[-1, 1, 1, -1, 1, -1, 1]), body=dict(x=-0.05, height=0.95, lean=0.35), head=("camera_head_link", None, (0.50, 0.0, 0.81), 60), view=ROOM, open_start=True),
 )}
 
 
