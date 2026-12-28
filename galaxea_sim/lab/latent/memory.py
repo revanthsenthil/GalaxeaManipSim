@@ -41,6 +41,10 @@ class Memory(nn.Module):
     def forward(self, x):
         """x [episodes, time, dim] -> what the memory gives at each time [episodes, time, hidden], and the answers."""
         z = self.project(x)
+        read = self.look_back(z)
+        return read, [h(torch.cat([z, read], -1)) for h in self.heads]
+
+    def look_back(self, z):
         n, length, _ = z.shape
         if self.kind == "now":
             read = z
@@ -55,7 +59,7 @@ class Memory(nn.Module):
             key, value, q = F.normalize(self.key(z), dim=-1), self.value(z), F.normalize(self.query(z), dim=-1)
             write, keep = self.write_gate(z).sigmoid(), self.forget_gate(z).sigmoid()
             read = recall(key, value, q, write[..., 0], keep[..., 0])
-        return read, [h(torch.cat([z, read], -1)) for h in self.heads]
+        return read
 
 
 def recall_by_steps(key, value, q, write, keep):

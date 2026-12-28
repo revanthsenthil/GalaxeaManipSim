@@ -45,6 +45,8 @@ def validate(data):
         missing = {"id", "x", "y"} - set(o)
         if missing:
             raise ValueError(f"scene object {o} is missing {', '.join(sorted(missing))}")
+        if "area" in o and (np.size(o["area"]) != 4 or o["area"][0] > o["area"][1] or o["area"][2] > o["area"][3]):
+            raise ValueError("area must be [x from, x to, y from, y to]")
     if scene["stand"] and set(scene["stand"]) - set(SPECS[scene["robot"]].body_fields):
         raise ValueError(f"stand can only have {', '.join(SPECS[scene['robot']].body_fields) or 'nothing'} for {scene['robot']}")
     if scene["view"] is not None and [np.size(v) for v in scene["view"]] != [3, 3, 1]:

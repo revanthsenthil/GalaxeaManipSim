@@ -440,6 +440,10 @@ class LabEnv(KittingEnv):
             offsets = [rng.uniform(-1, 1, 3) if seed else np.zeros(3) for _ in self.scene_spec["objects"]]
             spots = [(o["x"] + d[0] * jitter["xy"], o["y"] + d[1] * jitter["xy"], o.get("yaw", 0) + d[2] * jitter["yaw"])
                      for o, d in zip(self.scene_spec["objects"], offsets)]
+            for i, (o, d) in enumerate(zip(self.scene_spec["objects"], offsets)):
+                if seed and "area" in o:  # [x from, x to, y from, y to]: anywhere in it, instead of near x, y
+                    x0, x1, y0, y1 = o["area"]
+                    spots[i] = (x0 + (x1 - x0) * (d[0] + 1) / 2, y0 + (y1 - y0) * (d[1] + 1) / 2, spots[i][2])
             self._clear()
             for o, (x, y, yaw) in zip(self.scene_spec["objects"], spots):
                 self.add_object(o["id"], x, y, yaw, o.get("name"), o.get("text"), o.get("fixed", False), o.get("z"))
@@ -450,7 +454,7 @@ class LabEnv(KittingEnv):
                     floor = self._box_frame(base).p[2] - base["size"][2] / 2 - self.table_top_z
                     top = floor + (base["size"][2] if base["kind"] != "container" else 0.02)
                     it["actor"].set_pose(sapien.Pose(p.p + [0, 0, top + 0.002], p.q))
-            if not seed or not self._overlaps():
+            if not seed or not self._overlaps(jitter.get("gap", 0.005)):
                 break
         else:
             raise RuntimeError("could not randomize this scene without objects overlapping. Lower randomize.xy")
@@ -459,7 +463,7 @@ class LabEnv(KittingEnv):
             if o.get("hidden"):
                 self.hide_object(it["name"])
 
-    def _overlaps(self):
+    def _overlaps(self, gap=0.005):
         stacked = {o.get("name") or catalog.get(o["id"]).name for o in self.scene_spec["objects"] if "on" in o or o.get("hidden")}
         boxes = []
         for it in self.items:
@@ -468,7 +472,7 @@ class LabEnv(KittingEnv):
             f = self._box_frame(it)
             r = np.abs(f.to_transformation_matrix()[:2, :2]) @ (it["size"][:2] / 2)
             boxes.append((f.p[:2], r))
-        return any((np.abs(p - q) < a + b + 0.005).all() for i, (p, a) in enumerate(boxes) for q, b in boxes[:i])
+        return any((np.abs(p - q) < a + b + gap).all() for i, (p, a) in enumerate(boxes) for q, b in boxes[:i])
 
     def _get_reset_info(self):
         cameras = {c.name: dict(width=c.width, height=c.height, intrinsic=c.get_intrinsic_matrix()) for c in self.cameras}

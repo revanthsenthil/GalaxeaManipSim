@@ -5,6 +5,7 @@ Uses the dataset writer inside GalaxeaVLA, so run it from there with its Python:
 Images are stored as JPEG pictures, not video, so training needs no ffmpeg.
 """
 import argparse
+import io
 from pathlib import Path
 
 import g05.data.lerobot.datasets.util_v3 as util
@@ -21,6 +22,11 @@ lerobot.write_image = lambda image, path: Image.fromarray(image).save(path, "JPE
 CAMERAS = dict(head="head_rgb", left_wrist="left_wrist_rgb", right_wrist="right_wrist_rgb")
 
 
+def pictures(demo, camera):  # as in record_demos.py, which needs the simulator to import
+    data, ends = demo[camera].tobytes(), demo[f"{camera}_ends"]
+    return np.stack([np.asarray(Image.open(io.BytesIO(data[a:b]))) for a, b in zip([0, *ends[:-1]], ends)])
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--demos", type=Path, required=True)
@@ -28,7 +34,8 @@ def main():
     args = p.parse_args()
     files = sorted(f for f in args.demos.glob("*.npz") if not f.name.endswith(".part.npz"))
     assert files, f"no demos in {args.demos}"
-    first = np.load(files[0])
+    first = dict(np.load(files[0]))
+    first |= {k: pictures(first, k) for k in CAMERAS}
     dof = first["state"].shape[1] // 2 - 1
     parts = dict(left_arm=slice(0, dof), left_gripper=slice(dof, dof + 1), right_arm=slice(dof + 1, 2 * dof + 1),
                  right_gripper=slice(2 * dof + 1, 2 * dof + 2))
@@ -40,7 +47,8 @@ def main():
     data = lerobot.LeRobotDataset.create(repo_id=args.out.name, root=args.out, fps=int(first["fps"]), robot_type="bimanual_yam",
                                          features=features, use_videos=False)
     for f in files:
-        d = {k: v for k, v in np.load(f).items()}
+        d = dict(np.load(f))
+        d |= {k: pictures(d, k) for k in CAMERAS}
         n = len(d["state"])
         assert d["state"].shape == d["action"].shape == (n, 2 * dof + 2) and all(d[k].shape == (n, *first[k].shape[1:]) for k in CAMERAS), f
         for t in range(n):

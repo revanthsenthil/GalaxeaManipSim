@@ -500,6 +500,178 @@ class Hands(ScriptedPolicy):
                 yield what
         yield self._need(self._shift(env, [side], UP * 0.10, 15), "no way up")
 
+    def _hover(self, env, obj, height, fits=lambda side, q, p: True):
+        """Bring a closed, empty hand (self.side) to right above an object."""
+        self.aim(env, obj)
+        self._set_obstacles(env)
+        top = env._box_frame(obj).p + UP * obj["size"][2] / 2
+        poses = ((s, q, [top + UP * height - a * sk.PAD]) for s, q, a in self._touch_poses(env, obj, np.deg2rad([0, 45, -45, 90])))
+        poses = (pose for pose in poses if fits(pose[0], pose[1], pose[2][0]))
+        for side, what in self._touch(env, obj, poses, ()):
+            if what is None:
+                yield self._grip(env, "close", [side], 10)
+            else:
+                yield what
+        self.side = side
+
+    def point_at(self, env, obj):
+        """Hold a closed hand right above an object for a second without touching it."""
+        yield from self._hover(env, obj, 0.07)
+        yield [env.hold_action] * CONTROL_HZ
+
+    def circle(self, env, obj):
+        """Draw a circle in the air above an object."""
+        for size, height in ((0.045, 0.09), (0.035, 0.07), (0.035, 0.12)):
+            ring = [size * np.array([np.cos(a), np.sin(a), 0]) for a in np.linspace(0, 2 * np.pi, 13)]
+            fits = lambda side, q, p: all(self._ik_ok(env, side, p + r, q) for r in ring[:12:3])  # noqa: B023, E731
+            try:
+                yield from self._hover(env, obj, height, fits)
+            except SkillFailed as e:
+                if "reach" not in str(e):
+                    raise
+                continue
+            hand = self.hand(env, self.side)
+            for r in ring:
+                if (path := self._both(env, {self.side: (hand.p + r, hand.q)}, 5)) is None:
+                    break
+                yield path
+            else:
+                return
+        raise SkillFailed("the hand cannot follow the circle")
+
+    def press(self, env, obj, seconds=1.0):
+        """Push down on the top with closed fingers for a while, like a button, then come back up."""
+        self.aim(env, obj)
+        self._set_obstacles(env)
+        low = -0.012 if hasattr(env.robot, "grippers") else 0.012
+        top = env._box_frame(obj).p + UP * obj["size"][2] / 2
+        poses = ((s, q, [top - a * sk.PAD + UP * 0.10, top - a * sk.PAD + UP * low]) for s, q, a in self._touch_poses(env, obj, np.deg2rad([0, 30, -30, 60, -60, 90, 120, 150])))
+        self.touched = False
+        for side, what in self._touch(env, obj, poses, (1,)):
+            if what is None:
+                yield self._grip(env, "close", [side], 10)
+            elif isinstance(what, tuple):
+                path = self._line(env, side, *what) or self._both(env, {side: what}, 36)
+                self._need(path, "no straight way down")
+                self.until = lambda: self.touched or self._feel(env, obj)
+                yield path
+                self.until = None
+                yield [env.hold_action] * int(seconds * CONTROL_HZ)
+                yield self._need(self._shift(env, [side], UP * 0.09, 15), "no way up")
+            else:
+                yield what
+
+    def wave(self, env, times=2):
+        """Swing an empty hand from side to side."""
+        free = [s for s in env.arm_sides if s not in self.holding(env)]
+        for side in free[::-1]:
+            for up in (0.05, 0.0, 0.10):
+                for reach in (0.07, 0.05):
+                    hand = self.hand(env, side)
+                    ends = [(hand.p + UP * up + [0, k * reach, 0], hand.q) for k in (1, -1)]
+                    paths = self._both(env, {side: ends[0]}, 8)
+                    if paths is None or not all(self._reach_line(env, side, a, b) for a, b in (ends, ends[::-1])):
+                        continue
+                    yield paths
+                    for i in range(2 * int(times)):
+                        yield self._need(self._both(env, {side: ends[(i + 1) % 2]}, 8), "the hand cannot swing there")
+                    return
+        raise SkillFailed("no room to wave")
+
+    def _reach_line(self, env, side, a, b):
+        return all(self._ik_ok(env, side, a[0] + t * (b[0] - a[0]), a[1]) for t in (0, 0.5, 1))
+
+    def shake(self, env, obj, times=3):
+        """Move what is held quickly back and forth, in whichever direction there is room."""
+        sides = self.holders(env, obj)
+        self.aim(env, obj)
+        self._target_obstacle(False)
+        ways = [(0, 1, 0), (0, -1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1)]
+        for by in (np.array(way) * far for far in (0.07, 0.05) for way in ways):
+            if (path := self._shift(env, sides, by, 6)) is None:
+                continue
+            yield path
+            for i in range(2 * int(times) - 1):
+                yield self._need(self._shift(env, sides, by * (-1 if i % 2 == 0 else 1), 6), "no room to shake")
+            return
+        raise SkillFailed("no room to shake")
+
+    def tilt(self, env, obj, degrees=70):
+        """Tip what is held over, as if pouring, and bring it upright again."""
+        sides, center = self.holders(env, obj), env._box_frame(obj).p
+        self.aim(env, obj)
+        self._target_obstacle(False)
+        start = {s: self.hand(env, s) for s in sides}
+        for axis in ([1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]):
+            for up in (0.0, 0.05):
+                poses = []
+                for t in np.linspace(0, 1, 5)[1:]:
+                    spin = t3d.quaternions.axangle2quat(axis, np.deg2rad(degrees) * t)
+                    rot = t3d.quaternions.quat2mat(spin)
+                    poses.append({s: (center + UP * up * t + rot @ (h.p - center), t3d.quaternions.qmult(spin, h.q)) for s, h in start.items()})
+                if not all(self._ik_ok(env, s, *pose[s]) for pose in poses for s in sides):
+                    continue
+                if (path := self._both(env, poses[0], 8)) is None:
+                    continue
+                yield path
+                for pose in [*poses[1:], *poses[:-1][::-1], {s: (h.p, h.q) for s, h in start.items()}]:
+                    yield self._need(self._both(env, pose, 8), "the wrist cannot turn that far")
+                return
+        raise SkillFailed("the wrist cannot turn that far")
+
+    def show(self, env, obj):
+        """Raise what is held and keep it still for a second."""
+        sides = self.holders(env, obj)
+        self.aim(env, obj)
+        self._target_obstacle(False)
+        way = env.tabletop_center_in_world - env._box_frame(obj).p
+        inward = np.array([-0.08, np.clip(way[1], -0.12, 0.12), 0])
+        out = np.array([0, -0.10 * np.sign(way[1]), 0])
+        for by in (UP * 0.12, UP * 0.08, UP * 0.10 + inward, UP * 0.05, UP * 0.05 + inward, UP * 0.08 + out, UP * 0.05 + out, UP * 0.05 + [0.06, 0, 0]):
+            if (path := self._shift(env, sides, by, 18)) is not None:
+                yield path
+                yield [env.hold_action] * CONTROL_HZ
+                return
+        raise SkillFailed("no way up")
+
+    def drag(self, env, obj, spot):
+        """Slide what is held along the table without lifting it."""
+        sides, at = self.holders(env, obj), env._box_frame(obj).p
+        self.aim(env, obj)
+        self._target_obstacle(False)
+        by = np.array([*(np.asarray(spot, float) - at[:2]), 0.002])
+        yield self._need(self._shift(env, sides, by, max(10, int(np.linalg.norm(by) / 0.008))), "no straight way along the table")
+
+    def wipe(self, env, obj, dest, strokes=2):
+        """Rub what is held back and forth over a surface, and raise it again."""
+        sides, d = self.holders(env, obj), env.destination(dest)
+        self.aim(env, obj)
+        self._target_obstacle(False)
+        top = d["frame"].p[2] + d["size"][2] / 2
+        down = env._box_frame(obj).p[2] - obj["size"][2] / 2 - top - 0.001
+        room = float(max(0.04, min(0.08, d["size"][:2].min() / 2 - max(obj["size"][:2]) / 2)))
+        for by in (np.array(way) * far for far in (room, 0.04) for way in [(0, 1, 0), (0, -1, 0), (1, 0, 0), (-1, 0, 0)]):
+            if (path := self._shift(env, sides, -UP * down, 20)) is None or self._shift(env, sides, by - UP * down, 20) is None:
+                continue
+            yield path
+            for i in range(2 * int(strokes)):
+                yield self._need(self._shift(env, sides, by * (1 if i % 2 == 0 else -1), 10), "no straight way over the surface")
+            yield self._need(self._shift(env, sides, UP * down, 18), "no way up")
+            return
+        raise SkillFailed("no way down")
+
+    def drop(self, env, obj, dest):
+        """Let go from where it is held, above a container."""
+        yield self._grip(env, "open", self.holders(env, obj))
+        yield [env.hold_action] * 10
+
+    def turn_body(self, env, degrees):
+        """Turn the body on the spot, with the arms at rest."""
+        yield from self.home(env)
+        key = "yaw" if "yaw" in env.body.fields else "waist"
+        self.turned = env.body_pose.get(key, 0.0)
+        yield self._drive(env, env.body_pose | {key: self.turned + np.deg2rad(degrees)})
+
     def wait(self, env, seconds):
         yield [env.hold_action] * max(1, int(round(seconds * CONTROL_HZ)))
 
@@ -559,6 +731,76 @@ def _rested(ep, before):
     return all(np.abs(env.robot.get_qpos()[i] - np.asarray(env.init_qpos)[i]).max() < 0.1 for s in free for i in [getattr(env, f"{s}_arm_joint_indices")])
 
 
+def _swings(values, least):
+    """How often a value turns around after moving at least that far."""
+    turns, way, far = 0, 0, values[0]
+    for v in values:
+        if way == 0 and abs(v - far) > least:
+            way, far = np.sign(v - far), v
+        elif way * (v - far) > 0:
+            far = v
+        elif way * (far - v) > least:
+            turns, way, far = turns + 1, -way, v
+    return turns
+
+
+def _hovered(ep, before, obj):
+    """A hand stayed within 4 cm sideways of the object, above it, for the last second, and nothing touched it."""
+    env, last = ep.env, ep.trace[-CONTROL_HZ + 2:]
+    tips = {s: np.array([t["tips"][s] for t in last]) - env._box_frame(obj).p for s in env.arm_sides}
+    near = any((np.linalg.norm(v[:, :2], axis=1) < 0.04).all() and (v[:, 2] > 0).all() and (v[:, 2] < 0.16).all() for v in tips.values())
+    return near and not any(t["touched"] for t in ep.trace) and ep.moved(before, obj) < 0.01
+
+
+def _circled(ep, before, obj):
+    best = 0
+    for s in ep.env.arm_sides:
+        v = np.array([t["tips"][s] for t in ep.trace])[:, :2] - ep.env._box_frame(obj).p[:2]
+        close = np.linalg.norm(v, axis=1) < 0.08
+        turn = (np.diff(np.unwrap(np.arctan2(v[:, 1], v[:, 0]))) * close[1:])
+        best = max(best, abs(turn[np.linalg.norm(v[1:], axis=1) > 0.02].sum()))
+    return best > np.deg2rad(300) and ep.moved(before, obj) < 0.01
+
+
+def _pressed(ep, before, obj, seconds=1.0):
+    return sum(t["touched"] for t in ep.trace) >= 0.8 * seconds * CONTROL_HZ and ep.moved(before, obj) < 0.02
+
+
+def _waved(ep, before, times=2):
+    return any(_swings(np.array([t["tips"][s][1] for t in ep.trace]), 0.05) >= 2 * times - 1 for s in ep.env.arm_sides)
+
+
+def _shaken(ep, before, obj, times=3):
+    at = np.array([t["pose"][:3, 3] for t in ep.trace])
+    return _held(ep, before, obj) and max(_swings(at[:, i], 0.02) for i in (0, 1, 2)) >= 2 * times - 1
+
+
+def _tipped(ep, before, obj, degrees=70):
+    lean = np.array([np.arccos(np.clip(before["up"][obj["key"]] @ t["pose"][:3, :3] @ before["own_up"][obj["key"]], -1, 1)) for t in ep.trace])
+    return _held(ep, before, obj) and np.rad2deg(lean.max()) > 0.8 * degrees and np.rad2deg(lean[-1]) < 15
+
+
+def _shown(ep, before, obj):
+    z = np.array([t["pose"][2, 3] for t in ep.trace])
+    return _held(ep, before, obj) and z[-1] - z[0] > 0.04 and np.ptp(z[-CONTROL_HZ + 3:]) < 0.01
+
+
+def _dragged(ep, before, obj, spot):
+    return _near(ep, before, obj, spot) and max(t["pose"][2, 3] for t in ep.trace) - before["z"][obj["key"]] < 0.02
+
+
+def _wiped(ep, before, obj, dest, strokes=2):
+    d, half = ep.env.destination(dest), obj["size"][2] / 2
+    top = d["frame"].p[2] + d["size"][2] / 2
+    at = np.array([t["pose"][:3, 3] for t in ep.trace if t["pose"][2, 3] - half - top < 0.012])
+    return _held(ep, before, obj) and len(at) > 5 and max(_swings(at[:, i], 0.025) for i in (0, 1)) >= 2 * strokes - 2
+
+
+def _body_turned(ep, before, degrees):
+    key = "yaw" if "yaw" in ep.env.body.fields else "waist"
+    return _arrived(ep, before) and abs(ep.env.body_pose[key] - ep.hands.turned - np.deg2rad(degrees)) < 0.05
+
+
 def _ready(ep, before, obj, **_):
     took = ep.hands.took
     return all(np.linalg.norm(ep.hands.hand(ep.env, s).p - p) < sk.PRE_GRASP + 0.03 for s, (p, _) in took["hands"].items())
@@ -581,6 +823,17 @@ ATOMIC = [
     Skill("retreat", ("obj",), "move the hand away", lambda ep, b, obj: obj["key"] not in ep.env._held(), needs=("loose {obj}",)),
     Skill("push", ("obj", "spot"), "push the {obj} to {spot}", _near, needs=("free hand", "loose {obj}"), retry=True),
     Skill("tap", ("obj",), "tap the {obj}", lambda ep, b, obj: ep.hands.touched and ep.moved(b, obj) < 0.02, needs=("free hand", "loose {obj}"), retry=True),
+    Skill("press", ("obj", "seconds?"), "press the {obj}", _pressed, needs=("free hand", "loose {obj}"), retry=True),
+    Skill("point_at", ("obj",), "point at the {obj}", _hovered, needs=("free hand", "loose {obj}"), retry=True),
+    Skill("circle", ("obj",), "draw a circle above the {obj}", _circled, needs=("free hand", "loose {obj}"), retry=True),
+    Skill("wave", ("times?",), "wave", _waved, needs=("free hand",), retry=True),
+    Skill("shake", ("obj", "times?"), "shake the {obj}", _shaken, needs=("held {obj}",)),
+    Skill("tilt", ("obj", "degrees?"), "tip the {obj} over and back", _tipped, needs=("held {obj}",)),
+    Skill("show", ("obj",), "hold up the {obj}", _shown, needs=("held {obj}",)),
+    Skill("drag", ("obj", "spot"), "drag the {obj} to {spot}", _dragged, needs=("held {obj}",)),
+    Skill("wipe", ("obj", "dest", "strokes?"), "rub the {obj} back and forth {dest}", _wiped, needs=("held {obj}", "over {obj}")),
+    Skill("drop", ("obj", "dest"), "drop the {obj} {dest}", _at, needs=("held {obj}", "over {obj}"), gives=("-held {obj}", "-over {obj}")),
+    Skill("turn_body", ("degrees",), "turn by {degrees} degrees", _body_turned, can="moving body"),
     Skill("wait", ("seconds",), "wait", lambda ep, b, seconds: True),
 ]
 
@@ -635,6 +888,98 @@ def _stack(ep, objs):
     return [("put", dict(obj=o, dest=dict(object=o["key"], dest=under["key"], slot=None))) for under, o in zip(objs, objs[1:])]
 
 
+def _go(ep, obj, dest=None):
+    return [("go_to", dict(obj=obj, dest=dest) if dest else dict(obj=obj, again=ep.tries - 1))] if ep.env.body is not None else []
+
+
+def _clear_hands(ep, obj):
+    """After a failed try: put down what is still held, so that the rule can start over."""
+    return [("set_down", dict(obj=obj)), ("release", dict(obj=obj)), ("retreat", dict(obj=obj))] if ep.hands.holders(ep.env, obj) else []
+
+
+def _reorient(ep, obj, degrees):
+    env = ep.env
+    angle = lambda: np.arctan2(*env._box_frame(obj).to_transformation_matrix()[[1, 0], 0])  # noqa: E731
+    if ep.tries == 1 or not hasattr(ep, "wanted"):
+        ep.wanted, ep.share = angle() + np.deg2rad(degrees), 1.0
+    elif ep.last_failure and ep.last_failure[0] == "turn":
+        ep.share = 0.5  # the wrist could not turn that far: go in two or three goes
+    left = (ep.wanted - angle() + np.pi) % (2 * np.pi) - np.pi
+    if abs(left) < np.deg2rad(8):
+        return _clear_hands(ep, obj)
+    return [*_clear_hands(ep, obj), ("home", {}), ("pick", dict(obj=obj)), ("turn", dict(obj=obj, degrees=float(round(np.rad2deg(left) * (ep.share if abs(left) > 0.4 else 1))))),
+            ("set_down", dict(obj=obj)), ("release", dict(obj=obj)), ("retreat", dict(obj=obj))]
+
+
+def _was_turned(ep, before, obj, degrees):
+    m = ep.env._box_frame(obj).to_transformation_matrix()
+    off = (np.arctan2(m[1, 0], m[0, 0]) - ep.wanted + np.pi) % (2 * np.pi) - np.pi
+    return not _held(ep, before, obj) and abs(off) < np.deg2rad(15)
+
+
+def _drag_to(ep, obj, spot):
+    return [*_clear_hands(ep, obj), ("home", {}), *_go(ep, obj), ("reach", dict(obj=obj)), ("grasp", dict(obj=obj)), ("drag", dict(obj=obj, spot=spot)),
+            ("release", dict(obj=obj)), ("retreat", dict(obj=obj))]
+
+
+def _drop_in(ep, obj, dest):
+    if ep.env.goal_met(dest):
+        return []
+    both = dict(obj=obj, dest=dest)
+    return [*_clear_hands(ep, obj), ("home", {}), ("pick", both), *_go(ep, obj, dest), ("move_over", both), ("drop", both)]
+
+
+def _and_back(what, **more):
+    """Pick something up, do one thing with it, and put it back where it was."""
+    def parts(ep, obj, **args):
+        place = ep.where_is(obj) if not ep.hands.holders(ep.env, obj) else ep.first_place[obj["key"]]
+        return [("home", {}), ("pick", dict(obj=obj)), (what, dict(obj=obj, **more, **args)), ("put", dict(obj=obj, dest=place))]
+    return parts
+
+
+def _with_over(what):
+    """Pick something up, do one thing with it above a place, and put it back where it was."""
+    def parts(ep, obj, dest):
+        place, both = ep.where_is(obj), dict(obj=obj, dest=dest)
+        return [("home", {}), ("pick", both), *_go(ep, obj, dest), ("move_over", both), (what, dict(obj=obj) if what == "tilt" else both),
+                ("put", dict(obj=obj, dest=place))]
+    return parts
+
+
+def _gather(ep, objs, dest):
+    return [("put", dict(obj=o, dest=dest | dict(object=o["key"]))) for o in objs]
+
+
+def _unstack(ep, objs):
+    """From the top down, each to a free place."""
+    order = sorted(objs, key=lambda o: -ep.env._box_frame(o).p[2])
+    return [("put_aside", dict(obj=o)) for o in order[:-1]]
+
+
+def _put_aside(ep, obj):
+    return [("put", dict(obj=obj, dest=dict(object=obj["key"], dest=None, slot=None, spot=ep.free_spot(obj), anywhere=True)))]
+
+
+def _cycle(ep, objs):
+    """Each goes where the next one was."""
+    at = [ep.where_is(o) for o in objs]
+    aside = dict(object=objs[-1]["key"], dest=None, slot=None, spot=ep.free_spot(objs[-1]), anywhere=True)
+    moves = [("put", dict(obj=o, dest=to | dict(object=o["key"]))) for o, to in zip(objs[-2::-1], at[:0:-1])]
+    return [("put", dict(obj=objs[-1], dest=aside)), *moves, ("put", dict(obj=objs[-1], dest=at[0] | dict(object=objs[-1]["key"])))]
+
+
+def _line_up(ep, objs):
+    """Side by side in a row, from the left, across the middle of the table."""
+    x0, gap = ep.env.tabletop_center_in_world[0] - 0.06, max(max(o["size"][:2]) for o in objs) + 0.09
+    spots = [[float(x0), float((len(objs) - 1) * gap / 2 - i * gap)] for i in range(len(objs))]
+    order = sorted(objs, key=lambda o: -ep.env._box_frame(o).p[1])
+    return [("put", dict(obj=o, dest=dict(object=o["key"], dest=None, slot=None, spot=s))) for o, s in zip(order, spots)]
+
+
+def _nudge(ep, obj, by):
+    return [("push", dict(obj=obj, spot=ep.env._box_frame(obj).p[:2] + np.asarray(by, float)))]
+
+
 COMPOSITE = [
     Skill("pick", ("obj", "dest?", "end?"), "pick up the {obj}", _held, needs=("free hand",), gives=("+held {obj}",), parts=_pick, retry=True),
     Skill("place", ("obj", "dest"), "place the {obj} {dest}", _at, needs=("held {obj}",), gives=("-held {obj}",), parts=_place),
@@ -643,6 +988,21 @@ COMPOSITE = [
           parts=lambda ep, obj: [("put", dict(obj=obj, dest=ep.first_place[obj["key"]]))]),
     Skill("swap", ("obj", "other"), "swap the {obj} and the {other}", lambda ep, b, obj, other: True, parts=_swap),
     Skill("stack", ("objs",), "stack them: {objs}", lambda ep, b, objs: True, parts=_stack),
+    Skill("unstack", ("objs",), "take them off each other: {objs}", lambda ep, b, objs: True, parts=_unstack),
+    Skill("put_aside", ("obj",), "put the {obj} aside", lambda ep, b, obj: ep.moved(b, obj) > 0.04, parts=_put_aside),
+    Skill("gather", ("objs", "dest"), "gather {objs} {dest}", lambda ep, b, objs, dest: all(ep.env.goal_met(dest | dict(object=o["key"])) for o in objs), parts=_gather),
+    Skill("cycle", ("objs",), "move each to the next one's place: {objs}", lambda ep, b, objs: True, parts=_cycle),
+    Skill("line_up", ("objs",), "line up {objs}", lambda ep, b, objs: np.ptp([ep.env._box_frame(o).p[0] for o in objs]) < 0.05, parts=_line_up),
+    Skill("reorient", ("obj", "degrees"), "turn the {obj} on the table by {degrees} degrees", _was_turned, parts=_reorient, retry=True),
+    Skill("drag_to", ("obj", "spot"), "drag the {obj} along the table to {spot}", lambda ep, b, obj, spot: _near(ep, b, obj, spot) and not _held(ep, b, obj), parts=_drag_to, retry=True),
+    Skill("drop_in", ("obj", "dest"), "drop the {obj} {dest}", _at, parts=_drop_in, retry=True, gives=("-held {obj}",)),
+    Skill("nudge", ("obj", "by"), "nudge the {obj}", lambda ep, b, obj, by: 0.4 * np.linalg.norm(by) < ep.moved(b, obj), needs=("free hand", "loose {obj}"), parts=_nudge),
+    Skill("shake_it", ("obj", "times?"), "pick up the {obj}, shake it and put it back", lambda ep, b, obj, times=3: ep.moved(b, obj) < 0.04, parts=_and_back("shake")),
+    Skill("show_it", ("obj",), "hold up the {obj} and put it back", lambda ep, b, obj: ep.moved(b, obj) < 0.04, parts=_and_back("show")),
+    Skill("pour_over", ("obj", "dest"), "tip the {obj} over {dest} and put it back", lambda ep, b, obj, dest: ep.moved(b, obj) < 0.04, parts=_with_over("tilt")),
+    Skill("wipe_with", ("obj", "dest"), "wipe with the {obj} {dest} and put it back", lambda ep, b, obj, dest: ep.moved(b, obj) < 0.04, parts=_with_over("wipe")),
+    Skill("look_around", ("degrees",), "look around", lambda ep, b, degrees: True, can="moving body",
+          parts=lambda ep, degrees: [("turn_body", dict(degrees=d)) for d in (degrees, -2 * degrees, degrees)]),
     Skill("repeat", ("times", "steps"), "do this {times} times", lambda ep, b, times, steps: True, parts=lambda ep, times, steps: steps * times),
 ]
 SKILLS = {s.name: s for s in (*ATOMIC, *COMPOSITE)}
@@ -707,7 +1067,7 @@ class Plan:
         skill = SKILLS[name]
         names = [a.rstrip("?") for a in skill.args]
         if not isinstance(given, dict):
-            given = [given] if not isinstance(given, list) or name == "stack" else given
+            given = [given] if not isinstance(given, list) or name in ("stack", "unstack", "cycle", "line_up") else given
             if len(given) > len(names):
                 raise PlanError(f"{name} takes {', '.join(names) or 'nothing'}, not {given}")
             given = dict(zip(names, given))
@@ -726,9 +1086,13 @@ class Plan:
         if "steps" in args:
             args["steps"], args["times"] = [self._step(s) for s in args["steps"]], int(args["times"])
         if args.get("dest") is not None:
-            args["dest"] = self._where(args["obj"], args["dest"])
-        if "spot" in args:
-            args["spot"] = np.array(args["spot"], float)
+            args["dest"] = self._where(args.get("obj") or args["objs"][0], args["dest"])
+        for key in ("spot", "by"):
+            if key in args:
+                args[key] = np.array(args[key], float)
+        for key in ("degrees", "seconds", "times", "strokes"):
+            if key in args and not isinstance(args[key], (int, float)):
+                raise PlanError(f"{name}: {key} must be a number, not {args[key]}")
         return name, args
 
     def check(self, hands):
@@ -751,7 +1115,7 @@ class Plan:
                     met = dict([("free hand", len(held) < n_hands), ("other hand free", len(held) < 2), (f"loose {obj}", f"held {obj}" not in facts)]).get(need, need in facts)
                     if not met:
                         raise PlanError(f"step {at} needs: {need}. At that point: {', '.join(sorted(facts)) or 'nothing is held'}")
-                if name in ("put", "put_back", "swap", "stack") and len(held - {f"held {obj}"}) >= n_hands:
+                if SKILLS[name].parts and "free hand" not in skill.needs and name != "place" and len(held - {f"held {obj}"}) >= n_hands:
                     raise PlanError(f"step {at} needs: free hand. At that point: {', '.join(sorted(facts))}")
                 for change in skill.gives:
                     fact = change[1:].format(obj=obj)
@@ -830,7 +1194,7 @@ class PlanEpisode(Episode):
                 return f"in slot {v['slot']}" if v["slot"] else f"{'in' if it['kind'] == 'container' else 'on'} the {it['name']}"
             if key == "objs":
                 return ", ".join(o["name"] for o in v)
-            return v["name"] if isinstance(v, dict) else "a spot" if key == "spot" else str(v)
+            return v["name"] if isinstance(v, dict) else "a spot" if key in ("spot", "by") else str(v)
         return SKILLS[name].say.format(**{k: text(k, v) for k, v in args.items() if k != "steps"})
 
     def _now(self):
@@ -838,7 +1202,16 @@ class PlanEpisode(Episode):
         rot = {k: f.to_transformation_matrix() for k, f in boxes.items()}
         return dict(z={k: f.p[2] for k, f in boxes.items()}, xy={k: f.p[:2].copy() for k, f in boxes.items()},
                     yaw={k: np.arctan2(m[1, 0], m[0, 0]) for k, m in rot.items()},
-                    sides={it["key"]: self.hands.holders(self.env, it) for it in self.env.objects})
+                    sides={it["key"]: self.hands.holders(self.env, it) for it in self.env.objects},
+                    up={k: UP for k in rot}, own_up={k: m[:3, :3].T @ UP for k, m in rot.items()})
+
+    def _look(self, obj):
+        """What a skill's check may need of one moment: the object's pose, where the fingertips are, whether it is touched."""
+        env, tips = self.env, {}
+        for s in env.arm_sides:
+            hand = self.hands.hand(env, s)
+            tips[s] = hand.p + t3d.quaternions.quat2mat(hand.q) @ self.hands._local_approach(env, s) * sk.PAD
+        return dict(tips=tips, pose=env._box_frame(obj).to_transformation_matrix() if obj else None, touched=bool(obj) and obj["key"] in env._held())
 
     # carrying out
     def _act(self, name, args, parents):
@@ -853,8 +1226,10 @@ class PlanEpisode(Episode):
                 if skill.needs and "held" in skill.needs[0] and not self.hands.holders(env, args["obj"]):
                     raise SkillFailed("it is no longer held")
                 actions = self.hands.play(env, getattr(self.hands, name)(env, **args))
+            self.trace = [self._look(args.get("obj"))]
             for action in actions:
                 self._step(action, sentence)
+                self.trace.append(self._look(args.get("obj")))
                 if name == "tap" and not self.hands.touched:
                     self.hands._feel(env, args["obj"])
                 if len(self.steps) - first > self.max_steps:
@@ -897,9 +1272,9 @@ class PlanEpisode(Episode):
                     if not skill.ok(self, before, **args):
                         self.last_failure = (name, "the check afterwards failed")
                         raise SkillFailed(f"{name}: the check afterwards failed")
-                if name in ("put", "place"):
+                if name in ("put", "place", "drop_in"):
                     self.expected[args["obj"]["key"]] = args["dest"]
-                elif name in ("grasp", "push"):
+                elif name in ("grasp", "push", "nudge", "drag_to", "reorient"):
                     self.expected.pop(args["obj"]["key"], None)
                 self.env.goals = list(self.expected.values())
                 if unit:
