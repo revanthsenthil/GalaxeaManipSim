@@ -133,3 +133,19 @@ def test_batch_and_latent_record(env, tmp_path):
     assert facts["rows"][0]["where it started"] == "none yet" and facts["rows"][-1]["where it started"] in ("left", "far left")
     a, b = remember(7, "yam"), remember(7, "franka")
     assert a["steps"] == b["steps"] and a["facts"] == b["facts"]
+
+
+def test_new_small_skills_and_their_checks(env):
+    ep = run(env, [{"circle": "red cube"}, {"wave": 2}, {"shake_it": ["red cube", 2]}, {"show_it": "blue cube"}])
+    assert ep.result["success"], ep.result["reason"]
+    t = np.linspace(0, 4 * np.pi, 80)
+    assert library._swings(0.05 * np.sin(t), 0.02) >= 3 and library._swings(0.005 * np.sin(t), 0.02) == 0  # too small a move does not count
+
+
+def test_long_memory_tasks_keep_the_questions(env):
+    from galaxea_sim.lab.latent.tasks import remember, remember_long
+    for seed in range(1000, 1030):
+        a, b = remember(seed, "yam"), remember_long(seed, "yam")
+        taps = lambda t: [s for s in t["steps"] if "repeat" in s]  # noqa: E731
+        assert a["facts"] == b["facts"] and taps(a) == taps(b) and len(b["steps"]) >= len(a["steps"]) + 3
+        assert b["steps"][-1] == {"put_back": a["facts"]["moved"]}

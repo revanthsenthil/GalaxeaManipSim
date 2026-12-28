@@ -602,16 +602,17 @@ class Hands(ScriptedPolicy):
         self.aim(env, obj)
         self._target_obstacle(False)
         start = {s: self.hand(env, s) for s in sides}
-        for axis in ([1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]):
-            for up in (0.0, 0.05):
-                poses = []
+        way = np.array([0, -np.sign(center[1]) * 0.08, 0])  # towards the middle, where an arm has more room
+        for by in (UP * 0, UP * 0.05, UP * 0.05 + way, UP * 0.10, UP * 0.08 + [-0.08, 0, 0], UP * 0.08 + way + [-0.08, 0, 0]):
+            for axis in np.array([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [1, 1, 0], [1, -1, 0], [-1, 1, 0], [-1, -1, 0]]) / 1.0:
+                axis, poses = axis / np.linalg.norm(axis), []
                 for t in np.linspace(0, 1, 5)[1:]:
                     spin = t3d.quaternions.axangle2quat(axis, np.deg2rad(degrees) * t)
                     rot = t3d.quaternions.quat2mat(spin)
-                    poses.append({s: (center + UP * up * t + rot @ (h.p - center), t3d.quaternions.qmult(spin, h.q)) for s, h in start.items()})
+                    poses.append({s: (center + by * t + rot @ (h.p - center), t3d.quaternions.qmult(spin, h.q)) for s, h in start.items()})
                 if not all(self._ik_ok(env, s, *pose[s]) for pose in poses for s in sides):
                     continue
-                if (path := self._both(env, poses[0], 8)) is None:
+                if (path := self._both(env, poses[0], 8)) is None or self._both(env, poses[-1], 32) is None:
                     continue
                 yield path
                 for pose in [*poses[1:], *poses[:-1][::-1], {s: (h.p, h.q) for s, h in start.items()}]:
@@ -1164,9 +1165,17 @@ class PlanEpisode(Episode):
         env, own = self.env, np.linalg.norm(obj["size"][:2]) / 2
         others = [(env._box_frame(it).p[:2], np.linalg.norm(it["size"][:2]) / 2) for it in env.items if it is not obj and not env.is_hidden(it)]
         x0, at = env.tabletop_center_in_world[0], env._box_frame(obj).p[:2]
-        near = np.array([x0 - 0.05, 0.0]) if middle else at
-        spots = [np.array([x, y]) for x in np.arange(x0 - 0.14, x0 + 0.06, 0.02) for y in np.arange(-0.10 if middle else -0.30, 0.11 if middle else 0.31, 0.02)]
+        # 0.40 and 0.48: R1 Pro's table is farther away, but its arms are not longer
+        near = np.array([min(x0 - 0.05, 0.48), 0.0]) if middle else at
+        spots = [np.array([x, y]) for x in np.arange(min(x0 - 0.14, 0.40), x0 + 0.06, 0.02) for y in np.arange(-0.10 if middle else -0.30, 0.11 if middle else 0.31, 0.02)]
         clear = [s for s in spots if np.linalg.norm(s - at) > own + 0.05 and all(np.linalg.norm(s - p) > r + own + 0.045 for p, r in others)]
+        if not clear:  # look closer: things are boxes, not discs
+            def gap(s, it):
+                f = env._box_frame(it)
+                local = np.abs(t3d.quaternions.quat2mat(f.q).T @ np.array([s[0] - f.p[0], s[1] - f.p[1], 0.0]))[:2]
+                return np.linalg.norm(np.maximum(local - np.asarray(it["size"][:2]) / 2, 0))
+            around = [it for it in env.items if it is not obj and not env.is_hidden(it)]
+            clear = [s for s in spots if np.linalg.norm(s - at) > own + 0.05 and all(gap(s, it) > own + 0.035 for it in around)]
         if not clear:
             raise SkillFailed("no free place on the table")
         picked = []

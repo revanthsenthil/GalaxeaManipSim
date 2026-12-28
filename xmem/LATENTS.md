@@ -72,6 +72,36 @@ does not say whether the picture or the memory is what fails. Giving all robots 
 50% (31 to 69). The picture alone gets 89% and 37% (21 to 53) on the same episodes, the GRU 79% (54 to 100). So G0.5 sees the current scene well and shows no
 clear sign of holding the past, as expected without history.
 
+## Twelve ways to build the memory, nine robots (2026-12-28)
+
+`variants.py` trains them, `compare.py` builds the page. All robots now share one fixed camera. The input is `objects+touch`: cube and mat
+positions from OWLv2 boxes, and the nearest fingertips relative to each of them. Share right on a robot left out of training, three runs each,
+averaged over eight robots (R1 Pro is trained on and tested, but not averaged: its cubes stand elsewhere):
+
+| memory | where it started | taps | current skill |
+|---|---|---|---|
+| adversarial (hide the robot) | 83% | 72% | 70% |
+| **GRU** | 83% | 72% | 70% |
+| hiding (hide an input) | 82% | 69% | 69% |
+| attention | 81% | 73% | 58% |
+| fast weights | 79% | 70% | 56% |
+| keyframes | 72% | 56% | 52% |
+| stems (own input layer per robot) | 68% | 69% | 67% |
+| aligned | 49% | 44% | 68% |
+| prototypes / world / actions (never see the answers) | 42 / 37 / 28% | 36 / 33 / 23% | 54 / 68 / 64% |
+| no memory | 41% | 35% | 49% |
+| always the usual answer | 17% | 24% | 11% |
+
+- **Go for `objects+touch` with the GRU.** The first four are too close to rank. The input matters more: the same GRU, one run each, gets 84% with
+  true positions, 77% with object positions only, 58% with raw hand positions, 42% with DINOv2+SigLIP and 40% with ResNet-18.
+- **It fails on two robots.** Galbot 57% and TienKung 51% (GRU), and true positions do not help. Without `touch` they get 75% and 69% (one run).
+  Their idle hands hover near the cubes, which is the likely reason, not a proven one. The input was not changed after seeing this.
+- **Six episodes of the new robot do not help** (81% instead of 83% for the GRU, readers refitted only).
+- **Longer tasks** with other skills mixed in, never trained on, on six known robots: 79% for the GRU, 95% on tasks of the trained kind.
+- **π0.5, Qwen3-VL and SmolVLA cannot be ranked yet.** They were run on 50 tasks only, and with 50 tasks `objects+touch` does not learn to
+  remember either (45%). A reader does tell the robot from their features 100% of the time.
+- The input was designed while looking at Franka, UR5, WidowX and YAM. R1 Lite, AgiBot, Galbot and TienKung had no part in that.
+
 ## Limits
 
 - The memory layers are X-Mem's attention and fast weights from the November history study, trained again here: the saved ones read three

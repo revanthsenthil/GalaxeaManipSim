@@ -21,7 +21,8 @@ from view import packed
 
 EYES = {"resnet18@shared": "ResNet-18", "dinosiglip@shared": "DINOv2 + SigLIP", "openvla@shared": "OpenVLA", "smolvla@shared": "SmolVLA", "pi05@shared": "π0.5",
         "qwen3vl@shared": "Qwen3-VL", "owl@shared": "OWLv2 (finds objects)", "g05_mid": "G0.5"}
-SCORES = ("taps_red", "taps_blue", "in_play", "start", "skill", "robot", "across")
+APART = ("r1pro",)
+SCORES = ("taps", "taps_red", "taps_blue", "in_play", "start", "skill", "robot", "across")
 
 
 def spread(values, robots, draws=2000):
@@ -33,28 +34,37 @@ def spread(values, robots, draws=2000):
 
 
 def results(path):
-    """One entry per input and kind: scores on robots seen in training, on robots left out, and after a few of their episodes."""
+    """One entry per input and kind: scores on robots seen in training, on robots left out, and after a few of their episodes.
+    R1 Pro is kept out of the means over left-out robots: its cubes stand at other places, so the answer means something else there."""
     rows, out = [json.loads(line) for line in path.read_text().splitlines()], {}
     for r in rows:
+        for part in ("scores", "few_scores", "usual", "long", "long_usual"):
+            if part in r:
+                r[part]["taps"] = (r[part]["taps_red"] + r[part]["taps_blue"]) / 2
         out.setdefault((r["eyes"], r["kind"]), []).append(r)
     table = []
     for (eyes, kind), rs in out.items():
         row = dict(eyes=eyes, kind=kind, about=V.KINDS.get(kind, "The input itself, no training"))
-        for name, part, key in (("seen", [r for r in rs if not r["without"]], "scores"), ("new", [r for r in rs if r["without"]], "scores"), ("few", [r for r in rs if r["without"]], "few_scores")):
+        seen, left = [r for r in rs if not r["without"]], [r for r in rs if r["without"] and r["without"] not in APART]
+        for name, part, key in (("seen", seen, "scores"), ("new", left, "scores"), ("few", left, "few_scores")):
             if part:
                 row[name] = {q: round(float(np.mean([r[key][q] for r in part])), 3) for q in SCORES if q in part[0][key]}
                 row[name]["runs"], row[name]["usual"] = len(part), {q: round(float(np.mean([r["usual"][q] for r in part])), 3) for q in part[0]["usual"]}
-                if name != "seen":
-                    row[name]["robots"] = sorted({r["without"] for r in part})
-                    row[name]["range"] = {q: spread([r[key][q] for r in part], [r["without"] for r in part]) for q in ("start", "skill")}
-                    row[name]["each"] = {k: round(float(np.mean([r[key]["start"] for r in part if r["without"] == k])), 3) for k in row[name]["robots"]}
+        if left:
+            row["new"]["range"] = {q: spread([r["scores"][q] for r in left], [r["without"] for r in left]) for q in ("start", "taps", "skill")}
+        if seen:
+            far = [r for r in seen if "long" in r]
+            if far:
+                row["long"] = {q: round(float(np.mean([r["long"][q] for r in far])), 3) for q in ("start", "taps", "skill")}
+                row["long"]["usual"] = {q: round(float(np.mean([r["long_usual"][q] for r in far])), 3) for q in ("start", "taps", "skill")}
+        row["each"] = {k: {q: round(float(np.mean([r["scores"][q] for r in rs if r["without"] == k])), 3) for q in ("start", "taps", "skill")} for k in sorted({r["without"] for r in rs if r["without"]})}
         table.append(row)
     return table
 
 
 def views(eps, names, keep, device):
     """Main directions, and for every question the three directions that best tell its answers apart."""
-    train = [e for e in eps if split_of(e["seed"]) == "train"]
+    train = [e for e in eps if split_of(e["seed"]) == "train" and e["seed"] < V.LONG]
     a = np.concatenate([e["h"][::2] for e in train])
     y, held = np.concatenate([e["y"][::2] for e in train]), np.concatenate([e["held"][::2] for e in train])
     mean = a.mean(0)
@@ -83,7 +93,7 @@ def one(args, meta, m, sort, name, device):
     if {split_of(e["seed"]) for e in eps} < {"train", "test"}:
         return
     size = eps[0]["parts"][0].shape[1]
-    train = [e for e in eps if split_of(e["seed"]) == "train"]
+    train = [e for e in eps if split_of(e["seed"]) == "train" and e["seed"] < V.LONG]
     if sort == "eyes":
         V.reduce(eps, train)
         for e in eps:
@@ -131,6 +141,8 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--tasks", type=int, nargs="+", default=[4, 9, 14, 19, 24, 29])
     p.add_argument("--results", type=Path)
+    p.add_argument("--best", default="gru", help="the kind the page opens with")
+    p.add_argument("--inputs", type=Path, help="results of the same memory on other inputs")
     p.add_argument("--jobs", type=int, default=6)
     p.add_argument("--only", help=argparse.SUPPRESS)
     args = p.parse_args()
@@ -138,7 +150,7 @@ def main():
     for d in ("vectors", "videos"):
         (args.out / d).mkdir(parents=True, exist_ok=True)
     table = results(args.results or args.folder / "variants.jsonl")
-    meta = dict(main=args.main, table=table, models=[], episodes={}, tests=dict(zip(("taps_red", "taps_blue", "in_play", "start"), QUESTIONS)))
+    meta = dict(main=args.main, table=table, inputs=results(args.inputs) if args.inputs else [], best=args.best, models=[], episodes={}, tests=dict(zip(("taps_red", "taps_blue", "in_play", "start"), QUESTIONS)))
     todo = [(k, "eyes", n) for k, n in EYES.items()] + [("mem-" + k, "memory", V.KINDS[k]) for k in V.KINDS]
     if args.only:
         one(args, meta, *next(t for t in todo if t[0] == args.only), device)

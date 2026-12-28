@@ -131,6 +131,9 @@ no tuned weights for them. Settings are inferred from the scaling numbers and co
 
 Only the UR5 number is a score. The others are quick tries, and a wrong setting could still be part of the reason.
 
+**YAM needs the flow head:** `discrete_action=false continuous_action=true predict_cot=false`, as `up.sh` sets. With the other head it writes the same
+two action tokens over and over and takes 13 s or more per plan.
+
 **Training G0.5.** `xmem/record_demos.py`, `demos_to_lerobot.py`, `yam_training.py` and `finetune.py`, in that order. A trial
 on one A100 used 66 GB at batch 8 and 1.76 s a step. Repeating the same 4 batches took the loss from 3.4 to 0.005, which
 shows that the pipeline works, not that the robot gets better.

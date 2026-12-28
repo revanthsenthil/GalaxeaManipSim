@@ -7,6 +7,7 @@ python -m galaxea_sim.lab skills                                             # e
 python -m galaxea_sim.lab rollout --task tower_and_back --robot yam          # run one, with videos
 python -m galaxea_sim.lab rollout --task count_and_sort --robot yam --drive pick   # G0.5 does the picks (start its server first)
 python -m galaxea_sim.lab skills --measure runs/measure                      # success rates from finished runs
+python -m galaxea_sim.lab.drills --robot yam --episodes 5 --out runs/drills  # every skill on its own, on layouts not used while building
 ```
 
 A task is a list of skills and what they take. Names are the scene's own, and `[x, y]` is a spot on the table in metres:
@@ -30,10 +31,13 @@ steps:
 | gives | facts that change | `+held cube`, `-aimed cube` |
 | ok | the same result, checked in the physics | both fingers touch the cube |
 
-There are 15: home, go_to, reach, grasp, lift, turn, hand_over, move_over, lower, set_down, release, retreat, push, tap, wait.
+There are 26. Carrying: home, go_to, reach, grasp, lift, turn, hand_over, move_over, lower, set_down, release, retreat, drop. Along
+the table: push, drag, wipe. Touching and signs: tap, press, point_at, circle, wave, show. With something in hand: shake, tilt. And
+turn_body, wait. Checks of a movement, such as "shaken three times", look at the recorded path of the hand or the object.
 `go_to` is only for robots with a moving body, `hand_over` for two arms whose fingers point along the hand (not the R1 robots).
 
-**2. A rule** makes bigger skills out of smaller ones: pick, place, put, put_back, swap, stack, repeat. A rule is a function of the
+**2. A rule** makes bigger skills out of smaller ones: pick, place, put, put_back, put_aside, swap, cycle, stack,
+unstack, line_up, gather, reorient, nudge, drag_to, drop_in, pour_over, wipe_with, shake_it, show_it, look_around, repeat. A rule is a function of the
 *current state*, not a fixed list. `put` goes on from an object that is already held, changes hands when the object belongs on the
 other side, and brings it to the middle for the other hand when one hand can't do the whole way.
 
@@ -146,9 +150,24 @@ Solving for the two unknowns: 2.2% of the units can't be done from where they st
   `hand_over` is the weak one, and it fails on the three robots with a moving body (1 of 15) while the fixed YAM and UR5 pairs
   pass (10 of 10).
 
+## Every skill on every robot
+
+`drills.py` runs each skill on its own, five layouts per robot, none used while building: **803 of 870**.
+
+| Franka | UR5 | WidowX | YAM | R1 Lite | AgiBot | Galbot | TienKung | R1 Pro |
+|---|---|---|---|---|---|---|---|---|
+| 94 of 95 | 94 of 95 | 90 of 95 | 90 of 95 | 89 of 95 | 93 of 100 | 91 of 100 | 87 of 100 | 75 of 95 |
+
+Most came from seeds 11-15. After that count, `tilt` and the search for free table space were repaired on seeds 1 and 2. The six skills that
+use them (pour_over, put_aside, stack_unstack, cycle, line_up, gather) were counted again on seeds 16-20 for the five body robots, and
+pour_over for the YAM. The other arms were not counted again after the repair.
+
+Fewer than 3 of 5: R1 Pro cycle 0 and line_up 0 (no reachable free spot for a third cube), AgiBot nudge 0 (too far to reach), TienKung pour_over 1
+and reorient 1, Galbot pour_over 2, R1 Pro reorient 2 and wipe_with 2, YAM show_it 2. Five tries is few: 5 of 5 still allows a true rate of 57%.
+
 ## Limits
 
 - The planner is told exact object positions. These rates are for the motions and the chaining, not for seeing.
 - Each rate holds for these scenes and this physics, which is not calibrated to a real robot yet.
 - The checks (`ok`) use the simulator's contacts. A real robot needs its own: gripper width, force, or a camera.
-- `turn` and `wait` are not used by any task, so they have no rate here.
+- `turn` is only measured inside `reorient`, and `wait` has no rate.

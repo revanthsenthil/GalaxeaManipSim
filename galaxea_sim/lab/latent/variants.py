@@ -40,7 +40,7 @@ KINDS = dict(
     actions="Latent actions: codes for what changed (as in LAPA), and a GRU over them. Never told the answers",
     prototypes="Skill prototypes shared by all robots (as in XSkill). Never told the answers")
 TOLD = ("now", "gru", "attention", "fastweights", "keyframes", "aligned", "adversarial", "hiding", "stems")
-SIZE, KEPT, AHEAD = 64, 8, (1, 3, 9)
+SIZE, KEPT, AHEAD, LONG = 64, 8, (1, 3, 9), 1000
 NAMES = dict(zip(QUESTIONS, ("taps_red", "taps_blue", "in_play", "start")))
 
 
@@ -92,7 +92,7 @@ def same_for_all(hands):
 
 def load(folder, eyes, robots=None, pick=lambda seed: True):
     eps, names = [], {}
-    for path in sorted(Path(folder).rglob("facts.json")):
+    for path in sorted(Path(folder).glob("*/*/facts.json")):
         ep, facts = path.parent, json.loads(path.read_text())
         parts = [ep / ("shared.npz" if e in ("hands", "tips", "things") else f"latent_{'owl@shared' if e in ('objects', 'touch') else e}.npy") for e in eyes.split("+")]
         if not pick(int(ep.name)) or (robots and facts["robot"] not in robots) or not all(p.exists() for p in parts) or "objects" not in facts:
@@ -474,7 +474,7 @@ def bodies(train, test, device):
 
 
 def run(eps, names, kind, args, device):
-    t0, split = time.time(), {k: [e for e in eps if split_of(e["seed"]) == k] for k in ("train", "valid", "test")}
+    t0, split = time.time(), {k: [e for e in eps if split_of(e["seed"]) == k and e["seed"] < LONG] for k in ("train", "valid", "test")}
     new = lambda e: e["robot"] == args.without  # noqa: E731
     train, valid = ([e for e in split[k] if not new(e)] for k in ("train", "valid"))
     test = [e for e in split["test"] if args.without is None or new(e)]
@@ -493,6 +493,10 @@ def run(eps, names, kind, args, device):
         vectors(net, eps, device)
     row["scores"], row["each"] = judge(train, test, device)
     row["usual"] = usual(train, test)
+    longer = [e for e in eps if e["seed"] >= LONG and (args.without is None or new(e))]
+    if longer:  # tasks with other skills in between, never trained on
+        row["long"], row["long_each"] = judge(train, longer, device)
+        row["long_usual"] = usual(train, longer)
     if args.without is None:
         row["scores"] |= bodies(train, test, device)
         if args.save and net is not None:
@@ -523,23 +527,26 @@ def main():
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--steps", type=int, default=1200)
     p.add_argument("--few", type=int, default=6)
+    p.add_argument("--robots", nargs="*", help="only these robots")
+    p.add_argument("--memory", type=float, default=3, help="GB of the graphics card it may take")
+    p.add_argument("--below", type=int, default=10 ** 9, help="only episodes with a smaller seed. Below 50, all robots did the same tasks")
     p.add_argument("--save", action="store_true", help="write each hidden vector next to its episode, for the page")
     p.add_argument("--out", type=Path)
     args = p.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda":  # the card is shared: rather fail here than take memory from others
-        torch.cuda.set_per_process_memory_fraction(min(1.0, 3e9 / torch.cuda.get_device_properties(0).total_memory))
+        torch.cuda.set_per_process_memory_fraction(min(1.0, args.memory * 1e9 / torch.cuda.get_device_properties(0).total_memory))
     out = args.out or args.folder / "variants.jsonl"
     done = {tuple(json.loads(line)[k] for k in ("eyes", "kind", "without", "seed")) for line in out.read_text().splitlines()} if out.exists() else set()
     kinds, everyone = ["eyes", *KINDS] if args.kinds == ["all"] else args.kinds, args.without
     if everyone == ["all"]:
-        everyone = sorted({json.loads(f.read_text())["robot"] for f in args.folder.rglob("facts.json")})
+        everyone = sorted({json.loads(f.read_text())["robot"] for f in args.folder.glob("*/*/facts.json")})
     for args.without in everyone:
         todo = [k for k in kinds if (args.eyes, k, args.without, args.seed) not in done]
         if not todo:
             continue
-        eps, names = load(args.folder, args.eyes)
-        reduce(eps, [e for e in eps if split_of(e["seed"]) == "train" and e["robot"] != args.without])
+        eps, names = load(args.folder, args.eyes, args.robots, pick=lambda s: s < args.below)
+        reduce(eps, [e for e in eps if split_of(e["seed"]) == "train" and e["seed"] < LONG and e["robot"] != args.without])
         for kind in todo:
             row = run(eps, names, kind, args, device)
             with open(out, "a") as f:
