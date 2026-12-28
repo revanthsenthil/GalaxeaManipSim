@@ -53,7 +53,7 @@ moments, from the first grasp on, at which a linear reader is right on tasks nev
 
 - **All three memories keep the place.** The picture gets half of it, because the cube is at its place at the start and end of that stretch.
 - **None counts well.** Counts are above chance for the blue cube, hardly for the red one.
-- **Variety of tasks decided it.** With 30 different training tasks no memory beat the picture clearly. With 240 it did.
+- **More varied tasks came with the gain.** With 30 different training tasks no memory beat the picture clearly. With 240 it did, but dropout and a second training goal (naming the current skill) were added in the same step, so their shares are not separated.
 
 **A robot left out of training.** Same training on four robots, tested on the fifth, one run each, "where it started":
 
