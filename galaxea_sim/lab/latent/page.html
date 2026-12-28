@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Robot latent explorer</title>
+<meta name="claude:search" content="An interactive viewer for the hidden vectors of robot models and memory layers. Pick a robot, an episode and a model; the video plays next to the path through the latent space, with a timeline of skills and of what can be read out of the vector. Also called a latent space or embedding viewer.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#101315);--card:light-dark(#fff,#191c1f);--ink:light-dark(#15181a,#eef0f1);--soft:light-dark(#566069,#a3abb1);--line:light-dark(#c3cbd1,#343a3f);
+--none:light-dark(#b4bcc2,#565e64);--blue:light-dark(#257de0,#338ced);--orange:light-dark(#f47230,#e76624);--red:light-dark(#ec4647,#eb6263);
+--r1:light-dark(#84b9f3,#1757ac);--r2:light-dark(#338ced,#338ced);--r3:light-dark(#0f4a96,#9dc8f7);
+--l2:light-dark(#1757ac,#338ced);--l1:light-dark(#84b9f3,#b6d5f8);--o1:light-dark(#f7b18e,#f9c9b0);--o2:light-dark(#c84a0b,#e76624)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1320px;margin:auto;padding:18px 16px 40px;display:grid;gap:12px}
+h1,h2{font-family:"Inter Tight",Inter,sans-serif;line-height:1.1;margin:0}h1{font-size:30px}h2{font-size:19px}
+p{margin:4px 0 0;color:var(--soft);max-width:75ch}
+section{background:var(--card);padding:14px;border-radius:6px}
+.pick{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+label{display:grid;gap:3px;font-size:13px;color:var(--soft)}
+select,button{font:inherit;font-size:16px;min-height:44px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:5px;padding:0 10px;width:100%}
+:focus-visible{outline:3px solid var(--blue);outline-offset:1px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+video{width:100%;display:block;border-radius:4px;background:#000;aspect-ratio:16/9}
+.bar{display:flex;gap:10px;align-items:center;margin-top:10px}.bar button{width:92px;flex:none}.now{font-weight:600}
+canvas{display:block;width:100%;cursor:crosshair;touch-action:manipulation}#map{height:clamp(280px,27vw,352px)}
+.key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--soft);margin-top:8px}.key i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.rows{display:grid;grid-template-columns:150px minmax(0,1fr);gap:5px 10px;align-items:center;font-size:13px;margin-top:10px}
+.rows b{font-weight:600}.rows span{color:var(--soft)}
+.strip{position:relative;height:22px;display:flex;border-radius:3px;overflow:hidden;cursor:pointer;background:var(--line)}.strip.big{height:30px}
+.strip div{overflow:hidden;white-space:nowrap;font-size:12px;line-height:22px;padding-left:4px;border-right:2px solid var(--card)}.strip.big div{line-height:30px}
+.strip.thin{height:11px}.strip.thin div{border:0;padding:0}
+.time{position:relative}.time::after{content:"";position:absolute;top:-2px;bottom:-2px;left:calc(var(--at,0)*100%);width:2px;background:var(--ink)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;margin-top:4px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:7px 10px 7px 0;border-bottom:1px solid var(--line)}th{font-weight:500;color:var(--soft);font-size:13px}
+td .m{display:block;height:6px;background:var(--line);border-radius:3px;margin-top:3px;position:relative;min-width:70px}td .m i{position:absolute;inset:0 auto 0 0;background:var(--blue);border-radius:3px}td .m u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
+tr.on td:first-child{font-weight:600}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--card);font-size:13px;padding:5px 8px;border-radius:4px;max-width:260px;display:none;z-index:9}
+#sim{aspect-ratio:1;max-width:420px}.ramp{height:9px;border-radius:2px;background:linear-gradient(90deg,var(--card),var(--blue));border:1px solid var(--line);width:120px;display:inline-block;margin:0 6px}
+@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}.rows{grid-template-columns:104px minmax(0,1fr)}}
+</style></head><body><main>
+<header><h1>Robot latent explorer</h1><p id="about">Loading…</p></header>
+<section class="pick">
+<label>Robot<select id="robot"></select></label><label>Episode<select id="episode"></select></label><label>Hidden vector<select id="model"></select></label>
+<label>Color by<select id="color"></select></label><label>Arrange the map by<select id="arrange"><option value="by">the colored question</option><option value="main">what varies most</option></select></label>
+<label>Other points<select id="others"><option value="robot">this robot</option><option value="all">all robots</option><option value="none">none</option></select></label></section>
+<div class="two">
+<section><h2>What the robot does</h2><video id="video" muted playsinline preload="auto"></video><div class="bar"><button id="play">Play</button><div><div class="now" id="now"></div><p id="clock" style="margin:0"></p></div></div><p id="what"></p></section>
+<section><h2>Where its hidden vector is</h2><canvas id="map" tabindex="0" aria-label="Map of the hidden vectors. The line is this episode."></canvas><div class="key" id="key"></div></section></div>
+<section><h2>What the vector holds over time</h2><p id="how"></p><div class="rows" id="rows"></div></section>
+<div class="two">
+<section><h2>Moments that look alike to the model</h2><p>Every moment against every other. A block is a stretch in which the vector hardly changes.</p><canvas id="sim" aria-label="Similarity of every moment with every other"></canvas><div class="key">opposite or unrelated<span class="ramp"></span>same direction</div></section>
+<section><h2>How often the reader is right</h2><p id="fair"></p><label style="max-width:300px;margin:8px 0">Tested on<select id="testset"></select></label><div class="scroll"><table id="table"></table></div></section></div>
+</main><div id="tip" role="status"></div>
+<script>{
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';'),FPS=15;
+const CARRY=['lift','turn','hand_over','move_over','lower','set_down'],TOUCH=['grasp','release','tap','push'];
+const kind=s=>CARRY.includes(s)?'carrying':TOUCH.includes(s)?'touching':'hand free';
+const COLORS={'0':'--none','1':'--r1','2':'--r2','3':'--r3','4':'--r3','5':'--r3','none yet':'--none','red cube':'--red','blue cube':'--blue','far left':'--l2','left':'--l1','right':'--o1','far right':'--o2','hand free':'--none','touching':'--orange','carrying':'--blue'};
+const ORDER=['hand free','touching','carrying','none yet','0','1','2','3','4','5','red cube','blue cube','far left','left','right','far right'];
+const LIGHT={'--r3':1,'--l2':1,'--o2':1,'--blue':1,'--red':1,'--r2':1,'--orange':1};
+const css=v=>{const e=document.createElement('i');e.style.color=`var(${v})`;document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c};
+let meta,eps={},ep,t=0,drawn=[],pal={};
+const paint=()=>{pal={};for(const k in COLORS)pal[k]=css(COLORS[k]);for(const k of['--ink','--soft','--card','--blue','--line'])pal[k]=css(k)};
+const color=v=>pal[v]||pal['0'];
+const open=p=>{if(p.v)return p;const s=atob(p.b),v=new Float32Array(s.length);for(let i=0;i<v.length;i++)v[i]=(s.charCodeAt(i)<<24>>24)*p.unit;p.v=v;return p};
+const values=(e,q)=>q==='skill'?e.skill.map(kind):e.true[q];
+const place=(e,m)=>{const d=e.models[m];if(!d)return null;const q=$('color').value;return open($('arrange').value==='main'||q==='skill'?d.main:d.by[q])};
+const size=c=>{const r=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*r;c.height=h*r;const g=c.getContext('2d');g.setTransform(r,0,0,r,0,0);return[g,w,h]};
+function map(){
+  const m=$('model').value,o=$('others').value,mine=place(ep,m),[g,w,h]=size($('map'));drawn=[];if(!mine)return;
+  const rest=o==='none'?[]:Object.values(eps).filter(e=>e!==ep&&(o==='all'||e.robot===ep.robot)&&e.models[m]);
+  const sets=[...rest.map(e=>[e,place(e,m)]),[ep,mine]];
+  const xs=[],ys=[];for(const[,p]of sets)for(let i=0;i<p.shape[0];i++){xs.push(p.v[i*p.shape[1]]);ys.push(p.v[i*p.shape[1]+1])}
+  const lim=a=>{a.sort((x,y)=>x-y);const l=a[Math.floor(a.length*.003)],u=a[Math.ceil(a.length*.997)-1],d=(u-l||1)*.06;return[l-d,u+d]},[x0,x1]=lim(xs),[y0,y1]=lim(ys);
+  const X=v=>12+(v-x0)/(x1-x0)*(w-24),Y=v=>h-12-(v-y0)/(y1-y0)*(h-24),q=$('color').value;
+  g.globalAlpha=.32;for(const[e,p]of sets.slice(0,-1)){const c=values(e,q);for(let i=0;i<p.shape[0];i++){const x=X(p.v[i*p.shape[1]]),y=Y(p.v[i*p.shape[1]+1]);g.fillStyle=color(c[i]);g.beginPath();g.arc(x,y,3,0,7);g.fill();drawn.push([x,y,e,i])}}
+  const c=values(ep,q),at=i=>[X(mine.v[i*mine.shape[1]]),Y(mine.v[i*mine.shape[1]+1])],n=mine.shape[0];
+  g.lineWidth=1.5;g.strokeStyle=pal['--ink'];for(const[a,b,o]of[[0,t,.75],[t,n-1,.16]]){g.globalAlpha=o;g.beginPath();for(let i=a;i<=b;i++)g[i===a?'moveTo':'lineTo'](...at(i));g.stroke()}
+  for(let i=0;i<n;i++){const[x,y]=at(i);g.globalAlpha=i<=t?1:.35;g.fillStyle=color(c[i]);g.strokeStyle=pal['--card'];g.beginPath();g.arc(x,y,4.5,0,7);g.fill();g.stroke();drawn.push([x,y,ep,i])}
+  g.globalAlpha=1;const[x,y]=at(t);g.fillStyle=color(c[t]);g.strokeStyle=pal['--ink'];g.lineWidth=3;g.beginPath();g.arc(x,y,9,0,7);g.fill();g.stroke();
+}
+const runs=a=>a.reduce((r,v,i)=>{const l=r.at(-1);if(l&&l[0]===v)l[1]++;else r.push([v,1,i]);return r},[]);
+const strip=(a,cls,name=v=>v,col=v=>v)=>`<div class="time"><div class="strip ${cls}" data-go>${runs(a).map(([v,n])=>{const k=COLORS[col(v)]||'--none';return`<div title="${esc(name(v))}" style="flex:${n} 0 0;background:var(${k});color:${k==='--l1'||k==='--o1'?'#15181a':LIGHT[k]?'light-dark(#fff,#0c0e10)':'light-dark(#15181a,#fff)'}">${cls==='thin'||n/a.length<.035?'':esc(name(v))}</div>`}).join('')}</div></div>`;
+function rows(){
+  const d=ep.models[$('model').value],names=meta.questions;let h=`<b>Skill</b>${strip(ep.skill,'big',v=>v.replace('_',' '),kind)}`;
+  for(const q in names){h+=`<b>${esc(q)}</b>${strip(ep.true[q],'')}`;if(d)h+=`<span>read out</span>${strip(d.says[q].map(i=>names[q][i]),'thin')}`}
+  $('rows').innerHTML=h;$('how').textContent='For each question: the truth, and below it what a linear reader gets out of the vector at that moment. Click anywhere to go there.'+(ep.own?' This is another task than the readers were fitted on, so expect mistakes.':'');
+  $('what').textContent=ep.own?`Task: ${ep.task}.`:'';
+}
+let simDrawn;
+function sim(){
+  const c=$('sim'),d=ep.models[$('model').value];if(!d)return;const p=open(d.main),[n,k]=p.shape,[g,w,h]=size(c);
+  const u=Array.from({length:n},(_,i)=>{const v=p.v.subarray(i*k,i*k+k),l=Math.hypot(...v)||1;return v.map(x=>x/l)}),rgb=s=>s.match(/[\d.]+/g).slice(0,3).map(Number),a=rgb(pal['--card']),b=rgb(pal['--blue']);
+  const im=new ImageData(n,n);for(let i=0;i<n;i++)for(let j=0;j<n;j++){let s=0;for(let q=0;q<k;q++)s+=u[i][q]*u[j][q];s=Math.max(0,s);for(let q=0;q<3;q++)im.data[4*(i*n+j)+q]=a[q]+(b[q]-a[q])*s;im.data[4*(i*n+j)+3]=255}
+  const off=document.createElement('canvas');off.width=off.height=n;off.getContext('2d').putImageData(im,0,0);simDrawn=off;cross();
+}
+function cross(){if(!simDrawn)return;const[g,w,h]=size($('sim'));g.imageSmoothingEnabled=false;g.drawImage(simDrawn,0,0,w,h);const at=(t+.5)/simDrawn.width;g.fillStyle=pal['--ink'];g.fillRect(at*w-1,0,2,h);g.fillRect(0,at*h-1,w,2)}
+function go(i,seek=true){
+  t=Math.max(0,Math.min(ep.skill.length-1,i));if(seek)$('video').currentTime=(t+.5)/FPS;
+  $('now').textContent=ep.prompt[t];$('clock').textContent=`${(t/3).toFixed(1)} s of ${(ep.skill.length/3).toFixed(0)} s, played five times as fast`;
+  $('rows').style.setProperty('--at',(t+.5)/ep.skill.length);map();cross();
+}
+function key(){
+  const q=$('color').value,seen=q==='skill'?['hand free','touching','carrying']:meta.questions[q];
+  const e=ep.models[$('model').value],m=meta.models.find(x=>x.id===$('model').value),main=$('arrange').value==='main'||q==='skill';
+  $('key').innerHTML=[...seen].sort((a,b)=>ORDER.indexOf(a)-ORDER.indexOf(b)).map(v=>`<span><i style="background:var(${COLORS[v]||'--none'})"></i>${esc(v)}</span>`).join('')
+   +`<span>${e?(main?`these two directions hold ${Math.round(100*(m.share[0]+m.share[1]))}% of all variation`:'the two directions that best separate the answers, fitted on other episodes'):'This model has no vectors for this robot.'}</span>`;
+}
+function table(){
+  const left=$('testset').value,qs=Object.keys(meta.questions),pct=v=>Math.round(100*v)+'%';
+  const list=left?Object.entries(meta.left_out[left]).map(([k,s])=>{const id=meta.models.some(m=>m.id===k)?k:'resnet18+'+k;return{id,name:(meta.models.find(m=>m.id===id)||{name:k}).name,scores:s}}):meta.models;
+  $('fair').textContent='Counted from the first grasp to the end. The tapping is over by then. The cube is at its place only at the start and end of that stretch, which is how the picture alone gets some of the last question right. The black line is what always giving the most common answer gets. In brackets: 95% interval over the test tasks.';
+  $('table').innerHTML=`<thead><tr><th>Hidden vector</th>${qs.map(q=>`<th>${esc(q)}</th>`).join('')}</tr></thead><tbody>${list.map(m=>`<tr class="${m.id===$('model').value?'on':''}"><td>${esc(m.name)}${m.robots&&m.robots.length<Math.max(...meta.models.map(x=>x.robots.length))?`<br><small>${esc(m.robots.join(', '))} only</small>`:''}</td>${qs.map(q=>{const s=m.scores[q];return`<td title="95% interval over ${s.tasks} tasks">${pct(s.right)} <small>(${Math.round(100*s.low)} to ${Math.round(100*s.high)})</small><span class="m"><i style="width:${100*s.right}%"></i><u style="left:${100*s.usual}%"></u></span></td>`}).join('')}</tr>`).join('')}</tbody>`;
+}
+const all=()=>{key();rows();sim();go(t,false);table()};
+function show(id){ep=eps[id]||ep;$('robot').value=ep.robot;list();$('episode').value=ep.id;$('video').src=`videos/${ep.id}.mp4`;$('play').textContent='Play';t=0;all();go(Math.floor(ep.skill.length*.6));history.replaceState(null,'','#'+ep.id.replaceAll('_','-'))}
+function list(){$('episode').innerHTML=meta.episodes.filter(e=>e.robot===$('robot').value).map(e=>`<option value="${esc(e.id)}">${e.own?'Run':'Task'} ${esc(e.id.split('_').at(-1))}: ${e.own?`${esc(e.task)}`:`taps ${esc(e.taps.join(' + '))}, ${esc(e.moved)} from ${esc(e.start)}`}${e.success?'':' (failed)'}</option>`).join('')}
+const tip=(e,s)=>{const b=$('tip');b.style.display=s?'block':'none';if(s){b.textContent=s;b.style.left=Math.min(e.clientX+14,innerWidth-b.offsetWidth-8)+'px';b.style.top=Math.min(e.clientY+14,innerHeight-b.offsetHeight-8)+'px'}};
+const near=e=>{const r=$('map').getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let b=null,d=196;for(const p of drawn){const q=(p[0]-x)**2+(p[1]-y)**2;if(q<=d){d=q;b=p}}return b};
+const cell=e=>{const r=$('sim').getBoundingClientRect(),n=ep.skill.length,f=v=>Math.max(0,Math.min(n-1,Math.floor(v*n)));return[f((e.clientX-r.left)/r.width),f((e.clientY-r.top)/r.height)]};
+(async()=>{
+  const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error(u+': '+r.status);return r.json()};
+  meta=await get('meta.json');meta.robots=[...new Set(meta.episodes.map(e=>e.robot))];let n=0;
+  await Promise.all(meta.episodes.map(async e=>{eps[e.id]=await get(`episodes/${e.id}.json`);$('about').textContent=`Loading episode ${++n} of ${meta.episodes.length}…`}));
+  $('about').textContent='A robot taps two cubes, puts one on the mat, then brings it back to where it was. To do that it must remember. Pick a model and see what its hidden vector keeps.';
+  paint();$('robot').innerHTML=meta.robots.map(r=>`<option>${esc(r)}</option>`).join('');$('model').innerHTML=meta.models.map(m=>`<option value="${esc(m.id)}">${esc(m.name)}, ${m.size} numbers</option>`).join('');
+  $('color').innerHTML='<option value="skill">what the hand is doing</option>'+Object.keys(meta.questions).map(q=>`<option>${esc(q)}</option>`).join('');
+  $('testset').innerHTML='<option value="">new tasks, same robots</option>'+Object.keys(meta.left_out).map(r=>`<option value="${esc(r)}">${esc(r)}, a robot left out of training</option>`).join('');
+  $('color').value='where it started';if(meta.models.some(m=>m.id==='resnet18+gru'))$('model').value='resnet18+gru';
+  const want=location.hash.slice(1).replaceAll('-','_');show(eps[want]?want:(meta.episodes.find(e=>e.robot==='yam')||meta.episodes[0]).id);
+  $('robot').onchange=()=>show(meta.episodes.find(e=>e.robot===$('robot').value).id);$('episode').onchange=e=>show(e.target.value);
+  for(const i of['model','color','arrange','others','testset'])$(i).onchange=all;
+  const v=$('video');$('play').onclick=()=>v.paused?(v.ended&&(v.currentTime=0),v.play().catch(()=>{})):v.pause();v.onplay=()=>{$('play').textContent='Pause';const f=()=>{if(!v.paused){const i=Math.floor(v.currentTime*FPS);if(i!==t)go(i,false);requestAnimationFrame(f)}};f()};v.onpause=()=>$('play').textContent='Play';
+  $('rows').onclick=e=>{const s=e.target.closest('[data-go]');if(s){const r=s.getBoundingClientRect();go(Math.floor((e.clientX-r.left)/r.width*ep.skill.length))}};
+  $('map').onpointermove=e=>{const p=near(e);tip(e,p&&`${p[2].robot}, ${(p[3]/3).toFixed(1)} s: ${p[2].prompt[p[3]]}${$('color').value==='skill'?'':' ('+values(p[2],$('color').value)[p[3]]+')'}`)};$('map').onclick=e=>{const p=near(e);if(p){if(p[2]!==ep)show(p[2].id);go(p[3])}};
+  $('sim').onpointermove=e=>{const[a,b]=cell(e);tip(e,`${(a/3).toFixed(1)} s, ${ep.prompt[a]}  and  ${(b/3).toFixed(1)} s, ${ep.prompt[b]}`)};$('sim').onclick=e=>go(cell(e)[0]);
+  for(const c of['map','sim'])$(c).onpointerleave=e=>tip(e,'');
+  addEventListener('keydown',e=>{if(/SELECT|BUTTON/.test(e.target.tagName))return;if(e.key==='ArrowRight')go(t+1);else if(e.key==='ArrowLeft')go(t-1);else if(e.key===' ')$('play').click();else return;e.preventDefault()});
+  const redo=()=>{paint();map();sim()};new ResizeObserver(redo).observe($('map'));matchMedia('(prefers-color-scheme:dark)').addEventListener('change',redo);new MutationObserver(redo).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+})().catch(e=>{$('about').textContent='Could not load the data: '+e.message+'. Open this page through a web server, not as a file.'});
+}</script></body></html>
