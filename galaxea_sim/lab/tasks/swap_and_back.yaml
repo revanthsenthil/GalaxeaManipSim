@@ -1,0 +1,16 @@
+# Any arm: swap two cubes, then swap them back. Halfway and at the end the table looks almost the same as at the start.
+name: swap_and_back
+say: swap the red cube and the blue cube, then swap them back
+scene:
+  name: swap_and_back
+  robot: widowx
+  table: oak
+  objects:
+  - {id: red_cube, x: 0.44, y: 0.16, yaw: 15}
+  - {id: blue_cube, x: 0.44, y: -0.16, yaw: -15}
+  randomize: {xy: 0.015, yaw: 20}
+# Not the R1 Pro: with its body still, there is no spot that both its hands reach.
+robots: [franka, widowx, yam, ur5, r1lite, galbot, agibot, tienkung]
+steps:
+- swap: [red cube, blue cube]
+- swap: [red cube, blue cube]

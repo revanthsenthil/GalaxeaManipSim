@@ -1,0 +1,19 @@
+# Moving bodies: clear the cube to the stool, bring the can from the other stool to the basket.
+name: two_way_haul
+say: put the orange cube on the low stool, then put the red can in the yellow basket
+scene:
+  name: two_way_haul
+  robot: galbot
+  table: oak
+  objects:
+  - {id: low_stool, x: -0.50, y: -0.90, z: 0, fixed: true}
+  - {id: low_stool, x: -0.45, y: 0.92, z: 0, fixed: true, name: left stool}
+  - {id: orange_cube, x: 0.46, y: -0.18, yaw: 15}
+  - {id: red_can, x: -0.42, y: 0.90, "on": left stool}
+  - {id: yellow_basket, x: 0.52, y: 0.10}
+  randomize: {xy: 0.01, yaw: 10}
+# The TienKung cannot step, and these stools are too far apart for it.
+robots: [galbot, agibot]
+steps:
+- put: [orange cube, low stool]
+- put: [red can, yellow basket]

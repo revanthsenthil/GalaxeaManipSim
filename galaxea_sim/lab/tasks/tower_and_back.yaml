@@ -1,0 +1,16 @@
+# Any arm: build a tower, then take it down and put every cube back where it was. The places are only seen at the start.
+name: tower_and_back
+say: stack the green cube on the red cube and the blue cube on top, then put the blue cube and the green cube back where they were
+scene:
+  name: tower_and_back
+  robot: franka
+  table: oak
+  objects:
+  - {id: red_cube, x: 0.48, y: 0.0}
+  - {id: green_cube, x: 0.45, y: 0.20, yaw: 20}
+  - {id: blue_cube, x: 0.46, y: -0.20, yaw: -25}
+  randomize: {xy: 0.015, yaw: 20}
+steps:
+- stack: [red cube, green cube, blue cube]
+- put_back: blue cube
+- put_back: green cube

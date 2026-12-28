@@ -38,10 +38,11 @@ def _dump(path, data):
 
 
 def run_batch(env, policy_factory, instruction, episodes=10, first_seed=1, video="all", out=None, max_steps=600, attempts=4,
-              on_step=None, stop=lambda: False, say=print):
+              on_step=None, stop=lambda: False, say=print, make_episode=None):
     """Roll out `episodes` resets with seeds first_seed, first_seed+1, ... Returns (folder, summary).
 
     policy_factory(seed) makes a fresh policy, so an episode depends only on its seed. video: all, failures or none.
+    make_episode(seed): use this episode, such as a library.PlanEpisode, instead of one policy following the instruction.
     An episode that crashes is recorded as an error and counts as not successful."""
     out = Path(out) if out else new_run_dir(f"{env.scene_spec['name']}-{instruction}")
     out.mkdir(parents=True, exist_ok=True)
@@ -56,8 +57,7 @@ def run_batch(env, policy_factory, instruction, episodes=10, first_seed=1, video
         folder.mkdir()
         try:
             env.reset(seed=seed)
-            policy = policy_factory(seed)
-            ep = Episode(env, policy, instruction, max_steps, attempts)
+            ep = make_episode(seed) if make_episode else Episode(env, policy_factory(seed), instruction, max_steps, attempts)
             stopped = False
             for progress in ep.run():
                 if on_step:

@@ -20,7 +20,9 @@ def main():
     p.add_argument("--demos", nargs="*", default=[], help="more folders to look for demos in")
 
     p = sub.add_parser("rollout", help="run a batch of episodes and save data, videos and a summary")
-    p.add_argument("--scene", required=True, help="scene name, .yaml path, or kitting:<scene>:<layout>")
+    p.add_argument("--scene", help="scene name, .yaml path, or kitting:<scene>:<layout>")
+    p.add_argument("--task", help="a long task made of skills: name or .yaml path (see xmem/SKILLS.md)")
+    p.add_argument("--drive", nargs="*", default=[], metavar="SKILL", help="with --task: skills that G0.5 does instead of the planner, such as pick")
     p.add_argument("--robot", choices=tuple(SPECS), help="override the scene's robot")
     p.add_argument("--instruction", help="default: the scene's own")
     p.add_argument("--policy", choices=("scripted", "g05"), default="scripted")
@@ -53,6 +55,8 @@ def main():
     p.add_argument("--friction", type=float, default=0.6)
 
     sub.add_parser("objects", help="list the catalog and scenes")
+    p = sub.add_parser("skills", help="list the skills and tasks, or measure them from finished runs")
+    p.add_argument("--measure", nargs="+", type=Path, metavar="RUN", help="run folders of rollout --task")
     p = sub.add_parser("robots", help="list the robots, or build the ones made from other makers' models")
     p.add_argument("--build", nargs="*", metavar="NAME", help="download the models and build these robots (default: all)")
     p = sub.add_parser("bench", help="physics checks")
@@ -66,9 +70,19 @@ def main():
         from .env import LabEnv
         from .rollout import run_batch
         from .skills import make_policy
+        make, say = None, args.instruction
+        if bool(args.scene) == bool(args.task):
+            ap.error("give either --scene or --task")
+        if args.task:
+            from .library import SKILLS, PlanEpisode, load_task
+            if unknown := set(args.drive) - set(SKILLS):
+                ap.error(f"no skill called {', '.join(sorted(unknown))}")
+            task = load_task(args.task, args.robot)
+            args.scene, say, driver = task["scene"], task.get("say", task["name"]), make_policy("g05", 0, args.server)
+            make = lambda seed: PlanEpisode(env, seed, task["steps"], say, args.max_steps, args.attempts, {name: driver for name in args.drive})  # noqa: E731
         env = LabEnv(args.scene, quality=args.quality, robot=args.robot)
-        out, summary = run_batch(env, lambda s: make_policy(args.policy, s, args.server), args.instruction or env.scene_spec["instruction"],
-                                 args.episodes, args.seed, args.video, args.out, args.max_steps, args.attempts, say=lambda s: print(s, flush=True))
+        out, summary = run_batch(env, lambda s: make_policy(args.policy, s, args.server), say or env.scene_spec["instruction"],
+                                 args.episodes, args.seed, args.video, args.out, args.max_steps, args.attempts, say=lambda s: print(s, flush=True), make_episode=make)
         print(json.dumps(summary))
         print(f"saved to {out}")
     elif args.cmd == "replay":
@@ -100,6 +114,15 @@ def main():
         for s in catalog().values():
             print(f"{s.id:22} {s.kind:10} {s.mass:5.2f} kg  {s.name}")
         print("scenes:", ", ".join(list_scenes()), "and kitting:<0-9>:<0-4>")
+    elif args.cmd == "skills":
+        from . import library, skill_math
+        if args.measure:
+            print(json.dumps(skill_math.measure(args.measure), indent=2))
+        else:
+            for s in library.SKILLS.values():
+                kind = "atomic" if s.parts is None else "rule"
+                print(f"{s.name:10} {kind:7} {', '.join(s.args):18} needs: {', '.join(s.needs) or '-':32} {('only with ' + s.can) if s.can else ''}".rstrip())
+            print("tasks:", ", ".join(library.list_tasks()))
     elif args.cmd == "robots":
         from .robot_build import BUILDERS, build, built, fetch
         if args.build is not None:

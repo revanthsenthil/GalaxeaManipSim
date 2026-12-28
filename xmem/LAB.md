@@ -50,6 +50,9 @@ python -m pytest tests/test_lab.py tests/test_robots.py
 Each batch gets a folder in `runs/`: `summary.json`, `episodes.csv`, and per episode `episode.h5`, `result.json` and
 `video.mp4`. A crashed episode counts as a failure. `episode.h5` holds everything needed to play it back exactly.
 
+**Long tasks from small skills:** `rollout --task tower_and_back --robot yam`. The skills, the method, the math and the measured rates are
+in [SKILLS.md](SKILLS.md). **What a model holds in mind meanwhile:** [LATENTS.md](LATENTS.md).
+
 ## Scenes
 
 A scene is a YAML file in `galaxea_sim/lab/scenes`. See `xmem_kit.yaml` for all the parts, including an order card that

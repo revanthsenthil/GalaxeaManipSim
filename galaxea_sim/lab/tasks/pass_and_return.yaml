@@ -1,0 +1,19 @@
+# Two arms: the baton goes to the other side by way of both hands, a cube is put away, and the baton comes back.
+name: pass_and_return
+say: put the yellow baton on the red mat, put the green cube in the yellow basket, then put the yellow baton back where it was
+scene:
+  name: pass_and_return
+  robot: yam
+  table: oak
+  objects:
+  - {id: red_mat, x: 0.45, y: -0.30, fixed: true}
+  - {id: yellow_baton, x: 0.45, y: 0.30, yaw: 10}
+  - {id: yellow_basket, x: 0.58, y: 0.0}
+  - {id: green_cube, x: 0.36, y: 0.14}
+  randomize: {xy: 0.01, yaw: 10}
+# The R1 robots are left out: the hand-over is written for hands whose fingers point along the hand's x axis.
+robots: [yam, ur5, galbot, agibot, tienkung]
+steps:
+- put: [yellow baton, red mat]
+- put: [green cube, yellow basket]
+- put_back: yellow baton

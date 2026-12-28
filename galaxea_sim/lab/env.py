@@ -23,6 +23,7 @@ from .scene import load_scene
 CONTROL_HZ = 15
 SETTLE_S = 1.0
 HIDDEN_Z = -2.0     # removed objects are parked below the floor, so every step of an episode has the same object list
+SPOT_SIZE = 0.09    # m, how exactly an object must be put on a spot of the table: its center within this square
 SLOT_SIZE = 0.07    # m, a slot's square
 GRIPPER_OPEN = 0.05  # m each finger of the R1 grippers opens
 # Color camera intrinsics read from the real R1 Lite (~/rll/r1lite-sim/r1lite_profile.json): width, height, fx, fy, cx, cy
@@ -523,6 +524,8 @@ class LabEnv(KittingEnv):
     # ---- goals ----
     def destination(self, goal):
         """Where a goal's object should end up: frame of the surface or container, its size, and whether it is a container."""
+        if goal.get("spot") is not None:  # a place on the table itself
+            return dict(item=None, frame=sapien.Pose([*goal["spot"], self.table_top_z - 0.005]), size=np.array([SPOT_SIZE, SPOT_SIZE, 0.01]), open=False)
         dest = self.find(goal["dest"])
         frame, size = self._box_frame(dest), dest["size"]
         if goal.get("slot"):
@@ -540,13 +543,20 @@ class LabEnv(KittingEnv):
 
     def pinched(self, side):
         """Whether both fingers of this hand touch the same object."""
+        return bool(self._between(side))
+
+    def held_by(self, side):
+        """The item both fingers of this hand touch, or None."""
+        return next((it for it in self.items if it["key"] in self._between(side)), None)
+
+    def _between(self, side):
         touching = [set(), set()]
         for contact in self._scene.get_contacts() if self._contacts_valid else []:
             names = [b.entity.name for b in contact.bodies]
             for k in (0, 1):
                 if (finger := f"{side}_gripper_finger_link{k + 1}") in names and any(np.linalg.norm(p.impulse) > 0 for p in contact.points):
                     touching[k].add(names[1 - names.index(finger)])
-        return bool(touching[0] & touching[1])
+        return touching[0] & touching[1]
 
     def goal_met(self, goal, held=None):
         """in: the object's center is inside the container's walls and its lowest corner is below the rim.

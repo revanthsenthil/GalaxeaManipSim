@@ -24,6 +24,7 @@ PASS_OVER = 0.20  # m, objects this long are handed over when they have to chang
 REACH = 0.60      # m from a wheeled robot's base to what it works on
 CARRY_MARGINS = (0.01, 0.0, -0.01)  # m of clearance around a carried object. Less when it starts out next to something
 MAX_STEP = 0.10   # rad per control step on straight moves (1.5 rad/s)
+MEET = ((-0.05, 0.22), (-0.12, 0.22), (-0.05, 0.17), (-0.12, 0.17), (0.0, 0.13), (-0.08, 0.13), (-0.14, 0.13))  # m: where hands pass things on
 RIM_GAP = 0.015   # m added to the planner's 1 cm above a container's rim, so opening fingers clear the walls
 
 
@@ -169,17 +170,23 @@ class ScriptedPolicy(sk.ScriptedPolicy):
         return traj
 
     def _set_obstacles(self, env):
-        hidden = [it for it in env.items if env.is_hidden(it)]
-        items, env.items = env.items, [it for it in env.items if it not in hidden]
-        try:
-            super()._set_obstacles(env)
-        finally:
-            env.items = items
+        self._without(env, [it for it in env.items if env.is_hidden(it)], super()._set_obstacles)
         if env.body is not None:  # a body that moves can lean an arm on any part of the table, its near edge too
             board = env.tabletop_center_in_world - [0, 0, 0.015]
             points = sk._box_points(sapien.Pose(board), np.array([env.table_width, env.table_length, 0.03]))
             for arm in self._arms():
                 arm.update_point_cloud(points, resolution=sk.GRID / 2, name="board")
+
+    @staticmethod
+    def _without(env, some, do):
+        """Call do(env) as if some items were not there. env.target is a position in the list, so it moves along."""
+        items, index, target = env.items, env.target, env.objects[env.target]
+        env.items = [it for it in items if it is target or not any(it is s for s in some)]
+        env.target = next(i for i, it in enumerate(env.objects) if it is target)
+        try:
+            do(env)
+        finally:
+            env.items, env.target = items, index
 
     def _home(self, env):
         """Back to the start pose around the obstacles, not straight through them."""
@@ -496,28 +503,20 @@ class ScriptedPolicy(sk.ScriptedPolicy):
         self.stage = "settle"
         yield self._solve(env, "open_gripper", steps=sk.SETTLE_STEPS, action_mode="both")
 
-    def _pass_over(self, env, obj):
-        """One hand takes a long object by its near end, the other takes it over in the air and puts it down on its own side."""
-        grip = lambda how, side, steps=sk.GRIP_STEPS: self._solve(env, how, steps=steps, action_mode=side)  # noqa: E731
-        self.stage = "home"
-        if home := self._home(env):
-            yield home
-        self._set_obstacles(env)
-        self._target_obstacle(False)
-        giver = "left" if env._box_frame(obj).p[1] > 0 else "right"
+    def _plan_pass(self, env, obj, giver):
+        """How to take a long object by its near end so that the other hand can take it over in the middle: a dict, or None."""
         taker, s = ("right", 1) if giver == "left" else ("left", -1)
         end = max(obj["size"][:2]) / 2 - 0.035
-        self.stage = "grasp IK"
         frame, table = env._box_frame(obj), env.tabletop_center_in_world
         along = frame.to_transformation_matrix()[:3, int(np.argmax(obj["size"][:2]))]
         along = along if along[1] > 0 else -along
         turn = sk._qz(np.pi / 2 - np.arctan2(along[1], along[0]))  # it is passed on lying along y
-        level, plan = np.array([0, 0, max(0.0, 0.021 - obj["size"][2] / 2)]), None
+        level = np.array([0, 0, max(0.0, 0.021 - obj["size"][2] / 2)])
         for q in self._across(env, giver, along):
             p = frame.p + along * s * end + level - t3d.quaternions.quat2mat(q)[:, 0] * sk.PAD
             q_mid = t3d.quaternions.qmult(turn, q)
-            for x, z in ((-0.05, 0.22), (-0.12, 0.22), (-0.05, 0.17), (-0.12, 0.17), (0.0, 0.13), (-0.08, 0.13), (-0.14, 0.13)):
-                meet = np.array([table[0] + x, 0.0, table[2] + z])
+            for x, z, y in ((x, z, y) for y in (0.0, -s * 0.07, s * 0.07) for x, z in MEET):  # in the middle, or nearer one of the hands
+                meet = np.array([table[0] + x, y, table[2] + z])
                 mid = meet + t3d.quaternions.quat2mat(turn) @ (p - frame.p)
                 if not self._ik_ok(env, giver, mid, q_mid):
                     continue
@@ -525,32 +524,16 @@ class ScriptedPolicy(sk.ScriptedPolicy):
                 if not any(self._ik_ok(env, taker, p2, q2) for p2, q2 in takes):
                     continue
                 if folds := self._folds(env, giver, [(p + [0, 0, sk.PRE_GRASP], q), (p, q), (p + [0, 0, 0.14], q), (mid, q_mid)]):
-                    plan = (p, q, mid, q_mid, folds)
-                    break
-            if plan:
-                break
-        if plan is None:
-            return
-        p, q, mid, q_mid, self.folds = plan
-        self.stage = "open"
-        yield grip("open_gripper", "both")
-        self.stage = "pre-grasp"
-        if (traj := self._move(env, giver, p + [0, 0, sk.PRE_GRASP], q)) is None:
-            return
-        yield traj
-        self.stage = "grasp"
-        if (traj := self._line(env, giver, p, q)) is None:
-            return
-        yield traj
-        self.stage = "close"
-        yield grip("close_gripper", giver)
+                    return dict(giver=giver, taker=taker, s=s, end=end, p=p, q=q, mid=mid, q_mid=q_mid, folds=folds)
+        return None
+
+    def _hand_across(self, env, obj, how):
+        """Bring the object to the middle, take it with the other hand and let go with the first. Stops early if it cannot."""
+        giver, taker, s, end = how["giver"], how["taker"], how["s"], how["end"]
+        grip = lambda method, side: self._solve(env, method, steps=sk.GRIP_STEPS, action_mode=side)  # noqa: E731
         self.folds = []
-        self.stage = "lift"
-        if (traj := self._both(env, {giver: (p + [0, 0, 0.14], q)}, 18)) is None:
-            return
-        yield traj
         self.stage = "bring to the middle"
-        if (traj := self._both(env, {giver: (mid, q_mid)}, 40)) is None:
+        if (traj := self._both(env, {giver: (how["mid"], how["q_mid"])}, 40)) is None:
             return
         yield traj
         self.stage = "take over"
@@ -574,6 +557,40 @@ class ScriptedPolicy(sk.ScriptedPolicy):
         else:
             return
         yield traj
+        self.stage = "handed over"
+
+    def _pass_over(self, env, obj):
+        """One hand takes a long object by its near end, the other takes it over in the air and puts it down on its own side."""
+        grip = lambda how, side, steps=sk.GRIP_STEPS: self._solve(env, how, steps=steps, action_mode=side)  # noqa: E731
+        self.stage = "home"
+        if home := self._home(env):
+            yield home
+        self._set_obstacles(env)
+        self._target_obstacle(False)
+        self.stage = "grasp IK"
+        if (how := self._plan_pass(env, obj, "left" if env._box_frame(obj).p[1] > 0 else "right")) is None:
+            return
+        giver, taker, p, q, self.folds = (how[k] for k in ("giver", "taker", "p", "q", "folds"))
+        self.stage = "open"
+        yield grip("open_gripper", "both")
+        self.stage = "pre-grasp"
+        if (traj := self._move(env, giver, p + [0, 0, sk.PRE_GRASP], q)) is None:
+            return
+        yield traj
+        self.stage = "grasp"
+        if (traj := self._line(env, giver, p, q)) is None:
+            return
+        yield traj
+        self.stage = "close"
+        yield grip("close_gripper", giver)
+        self.folds = []
+        self.stage = "lift"
+        if (traj := self._both(env, {giver: (p + [0, 0, 0.14], q)}, 18)) is None:
+            return
+        yield traj
+        yield from self._hand_across(env, obj, how)
+        if self.stage != "handed over":
+            return
         self.stage = "carry IK"
         d, hand = env.destination(self.goal), getattr(env.robot, f"{taker}_ee_link").entity_pose
         middle, held = d["frame"].p + [0, 0, d["size"][2] / 2 + obj["size"][2] / 2 + DROP_GAP], hand.p - env._box_frame(obj).p
@@ -637,7 +654,9 @@ class ScriptedPolicy(sk.ScriptedPolicy):
             for f in [env._box_frame(it)] if (np.abs(rot.T @ (f.p[:2] - center[:2])) < half[:2]).all()]
         reach = np.linalg.norm(obj["size"][:2]) / 2
         turns = self.rng.permutation(np.deg2rad([0, 15, -15, 30, -30, 45, -45, 60, -60, 90, -90]))
-        if built and not d["open"]:  # open the fingers away from what stands next to the spot
+        if max(obj["size"][:2]) >= PASS_OVER:  # long things stay the way they lie, or the next hand-over has no grasp
+            turns = sorted(turns, key=abs)
+        elif built and not d["open"]:  # open the fingers away from what stands next to the spot
             others = [env._box_frame(it).p[:2] - center[:2] for it in env.items if it is not obj and it["kind"] == "object" and not env.is_hidden(it)]
             def crowded(turn):
                 y = t3d.quaternions.quat2mat(t3d.quaternions.qmult(sk._qz(turn), q))[:2, 1]

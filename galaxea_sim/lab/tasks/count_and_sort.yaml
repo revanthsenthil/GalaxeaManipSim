@@ -1,0 +1,19 @@
+# Any arm: count touches, slide one cube out of the way, then put two away. How often it has tapped cannot be seen on the table.
+name: count_and_sort
+say: tap the red cube three times and the blue cube twice, push the green cube away, then put the red cube on the mat and the blue cube on the red cube
+scene:
+  name: count_and_sort
+  robot: yam
+  table: oak
+  objects:
+  - {id: red_mat, x: 0.58, y: 0.0, fixed: true}
+  - {id: red_cube, x: 0.44, y: 0.22, yaw: 10}
+  - {id: blue_cube, x: 0.44, y: -0.22, yaw: -10}
+  - {id: green_cube, x: 0.43, y: 0.05}
+  randomize: {xy: 0.01, yaw: 10}
+steps:
+- repeat: {times: 3, steps: [tap: red cube]}
+- repeat: {times: 2, steps: [tap: blue cube]}
+- push: [green cube, [0.43, -0.05]]
+- put: [red cube, red mat]
+- put: [blue cube, red cube]
