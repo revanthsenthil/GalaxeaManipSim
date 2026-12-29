@@ -31,13 +31,15 @@ steps:
 | gives | facts that change | `+held cube`, `-aimed cube` |
 | ok | the same result, checked in the physics | both fingers touch the cube |
 
-There are 26. Carrying: home, go_to, reach, grasp, lift, turn, hand_over, move_over, lower, set_down, release, retreat, drop. Along
-the table: push, drag, wipe. Touching and signs: tap, press, point_at, circle, wave, show. With something in hand: shake, tilt. And
+There are 32. Carrying: home, go_to, reach, grasp, lift, turn, hand_over, move_over, lower, set_down, release, retreat, drop. Along
+the table: push, drag, wipe, sweep. With things that move or fit: pull (drawer), twist (knob), insert (peg, searches in a spiral when it catches),
+stir, tip_over. Touching and signs: tap, press, point_at, circle, wave, show. With something in hand: shake, tilt. And
 turn_body, wait. Checks of a movement, such as "shaken three times", look at the recorded path of the hand or the object.
 `go_to` is only for robots with a moving body, `hand_over` for two arms whose fingers point along the hand (not the R1 robots).
 
 **2. A rule** makes bigger skills out of smaller ones: pick, place, put, put_back, put_aside, swap, cycle, stack,
-unstack, line_up, gather, reorient, nudge, drag_to, drop_in, pour_over, wipe_with, shake_it, show_it, look_around, repeat. A rule is a function of the
+unstack, line_up, gather, reorient, nudge, drag_to, drop_in, pour_over, wipe_with, shake_it, show_it, look_around, repeat, open_drawer, close_drawer,
+put_in_drawer, turn_knob, insert_in, stir_in, sweep_to. A rule is a function of the
 *current state*, not a fixed list. `put` goes on from an object that is already held, changes hands when the object belongs on the
 other side, and brings it to the middle for the other hand when one hand can't do the whole way.
 
@@ -150,20 +152,60 @@ Solving for the two unknowns: 2.2% of the units can't be done from where they st
   `hand_over` is the weak one, and it fails on the three robots with a moving body (1 of 15) while the fixed YAM and UR5 pairs
   pass (10 of 10).
 
+## Which way works best (ablation)
+
+Five ways to run the same chains: 8 random tasks of 2 to 6 skills that no method had seen, nine robots, same layouts, same number of tries,
+once undisturbed and once with a cube moved by 5 cm on the way (it could be moved in 66 of 72). Code: `chains.py`, `compose.py`.
+
+| way (`--arm`) | what it does | prior work | undisturbed, of 72 | cube moved, of 72 |
+|---|---|---|---|---|
+| open | nothing is tried again | options, Sutton 1999 | 25 | 20 |
+| blind | the same list of motions again, aimed at where things are now | fallback, 1709.00084 | 43 | 41 |
+| reactive | the unit is worked out anew | reactive behaviour trees, 1709.00084 | 44 | 43 |
+| **lookahead** (default) | and the grasp must also reach the next place | TAMP, 2010.01083 | **63** | **57** |
+| joint | and the best of 6 workable grasps by estimated odds | STAP, 2210.12250 | 58 | 61 |
+
+**Use lookahead.** Second tries add 25 to 29 points and looking ahead another 19 to 26 (95% intervals leave out zero for both). `joint` is
+119 of 144 against 120 of 144: no measurable gain for more computing. R1 Pro finishes at most 3 of 8 with any way, mostly for lack of reach.
+
+**Which math predicts an unseen chain?** 180 runs of 20 unseen tasks, fitted on 540 single skills and 108 other chains (`compose_fit.py`).
+Brier score, lower is better:
+
+| math | Brier | said on average (counted: 78%) |
+|---|---|---|
+| product, tries independent (the formula $Q=1-(1-q)^K$ above) | 0.174 | 86% |
+| one average rate for every step | 0.167 | 77% |
+| later tries work less often (beta-geometric) | 0.139 | 76% |
+| product of the rates after all tries | 0.120 | 80% |
+| the same, rare skills pulled to the average (partial pooling) | 0.118 | 79% |
+| **rates measured inside chains** | **0.106** | 79% |
+| rate given the skill before it | 0.113 | 77% |
+| rate given where things are by then | 0.104 | 78% |
+
+**Use rates measured inside chains.** They beat rates of skills measured alone by 0.012 (95% interval 0.004 to 0.021). Knowing the skill before,
+or the tracked positions, adds nothing that this much data can show.
+
 ## Every skill on every robot
 
-`drills.py` runs each skill on its own, five layouts per robot, none used while building: **803 of 870**.
+`drills.py` runs each skill on its own. All 28 were counted at once with the final code, on five fresh layouts per robot (seeds 21-25, never used while
+building): **1154 of 1230 (94%)**. The 20 older skills: 816 of 870, before 803. The 8 added on 2026-12-28: 338 of 360.
 
 | Franka | UR5 | WidowX | YAM | R1 Lite | AgiBot | Galbot | TienKung | R1 Pro |
 |---|---|---|---|---|---|---|---|---|
-| 94 of 95 | 94 of 95 | 90 of 95 | 90 of 95 | 89 of 95 | 93 of 100 | 91 of 100 | 87 of 100 | 75 of 95 |
+| 135 of 135 | 135 of 135 | 131 of 135 | 131 of 135 | 128 of 135 | 127 of 140 | 129 of 140 | 127 of 140 | 111 of 135 |
 
-Most came from seeds 11-15. After that count, `tilt` and the search for free table space were repaired on seeds 1 and 2. The six skills that
-use them (pour_over, put_aside, stack_unstack, cycle, line_up, gather) were counted again on seeds 16-20 for the five body robots, and
-pour_over for the YAM. The other arms were not counted again after the repair.
+| added skill | worked, of 45 | | added skill | worked, of 45 |
+|---|---|---|---|---|
+| open_drawer | 43 | | insert_in | 44 |
+| close_drawer | 44 | | stir_in | 34 |
+| put_in_drawer | 39 | | sweep_to | 45 |
+| turn_knob | 44 | | tip_over | 45 |
 
-Fewer than 3 of 5: R1 Pro cycle 0 and line_up 0 (no reachable free spot for a third cube), AgiBot nudge 0 (too far to reach), TienKung pour_over 1
-and reorient 1, Galbot pour_over 2, R1 Pro reorient 2 and wipe_with 2, YAM show_it 2. Five tries is few: 5 of 5 still allows a true rate of 57%.
+Weakest: pour_over (33 of 45, the wrist cannot turn far enough), stir_in (34) and reorient (36). Fewer than 3 of 5: R1 Pro cycle 0, line_up 0 and
+wipe_with 1, AgiBot put_in_drawer 1 and pour_over 2, TienKung pour_over 1, reorient 2 and stir_in 2, Galbot stir_in 2, YAM show_it 2. Most are limits
+of reach. Five tries is few: 5 of 5 still allows a true rate of 57%.
+
+The long tasks and the ablation above were run before these skills were added.
 
 ## Limits
 
