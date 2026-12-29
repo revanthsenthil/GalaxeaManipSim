@@ -264,9 +264,9 @@ class LabEnv(KittingEnv):
         return self._get_obs(), float(info["success"]), info["success"], False, info
 
     # ---- objects ----
-    def add_object(self, object_id, x, y, yaw=0.0, name=None, text=None, fixed=False, z=None):
+    def add_object(self, object_id, x, y, yaw=0.0, name=None, text=None, fixed=False, z=None, at=0.0):
         """Stand a catalog object on the table at (x, y) metres from the robot base, yaw in degrees. fixed: taped down.
-        z: height of what it stands on, 0 for the floor. Returns its item."""
+        z: height of what it stands on, 0 for the floor. at: how far a drawer is open (m) or a knob is turned (deg). Returns its item."""
         spec = copy.deepcopy(catalog.get(object_id))
         if text is not None:
             spec.text = text
@@ -275,17 +275,18 @@ class LabEnv(KittingEnv):
         while name in taken:
             name, n = f"{base} {n}", n + 1
         item = self._build_item(spec, name, fixed)
+        if at:
+            item["at"] = np.deg2rad(at) if item["joint"]["kind"] == "turn" else at
         self._place(item, x, y, np.deg2rad(yaw))
         if z is not None:
-            p = item["actor"].get_pose()
-            item["actor"].set_pose(sapien.Pose(p.p + [0, 0, z - self.table_top_z], p.q))
+            self._raise(item, z - self.table_top_z)
         self._contacts_valid = False
         self._scene.update_render()
         return item
 
     def remove_object(self, name):
         item = self.find(name)
-        self._scene.remove_actor(item["actor"])
+        self._drop_actors(item)
         self.items.remove(item)
         self.goals = [g for g in self.goals if item["key"] not in (g["object"], g["dest"])]
         self._contacts_valid = False
@@ -293,8 +294,10 @@ class LabEnv(KittingEnv):
 
     def move_object(self, name, x, y, yaw=None):
         item = self.find(name)
+        if "joint" in item and not self.is_hidden(item):
+            item["at"] = self.joint_at(item)
         if yaw is None:
-            rot = self._box_frame(item).to_transformation_matrix()
+            rot = (item["anchor"] if "joint" in item else self._box_frame(item)).to_transformation_matrix()
             yaw = np.rad2deg(np.arctan2(rot[1, 0], rot[0, 0]))
         self._place(item, x, y, np.deg2rad(yaw))
         self._stop(item)
@@ -303,7 +306,10 @@ class LabEnv(KittingEnv):
     def hide_object(self, name):
         """Take an object out of the scene but keep it in the recorded object list."""
         item = self.find(name)
+        if "joint" in item and not self.is_hidden(item):
+            item["at"] = self.joint_at(item)
         item["actor"].set_pose(sapien.Pose([3.0 + 0.5 * self.items.index(item), 0, HIDDEN_Z]))
+        self._show_shell(item)
         self._stop(item)
         self._scene.update_render()
 
@@ -315,6 +321,76 @@ class LabEnv(KittingEnv):
 
     def is_hidden(self, item):
         return item["actor"].get_pose().p[2] < -1
+
+    # ---- jointed things: a drawer that slides out of its cabinet, a knob that turns on its base ----
+    # The moving part is an ordinary dynamic actor that a joint ties to the world, so its pose is recorded and restored like any other.
+    def _place(self, item, x, y, yaw=0.0):
+        if "joint" not in item:
+            return super()._place(item, x, y, yaw)
+        self._anchor(item, sapien.Pose([x, y, self.table_top_z], [np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)]))
+        item["actor"].set_pose(item["anchor"] * self._joint_pose(item, item["at"]))
+        self._show_shell(item)
+
+    def _raise(self, item, by):
+        p = item["actor"].get_pose()
+        if "joint" in item:
+            a = item["anchor"]
+            self._anchor(item, sapien.Pose(a.p + [0, 0, by], a.q))
+        item["actor"].set_pose(sapien.Pose(p.p + [0, 0, by], p.q))
+        self._show_shell(item)
+
+    @staticmethod
+    def _joint_pose(item, at):
+        """The moving part's pose from its anchor, at m out or turned by at rad."""
+        if item["joint"]["kind"] == "slide":
+            return sapien.Pose([-at, 0, 0])
+        return sapien.Pose(q=[np.cos(at / 2), 0, 0, np.sin(at / 2)])
+
+    def _anchor(self, item, pose):
+        """Tie a jointed part to the world here. Friction is a brake of limited force: it holds the part still when nobody moves it."""
+        joint, entity = item["joint"], item["actor"]
+        brake = joint["friction"] / self.physics.physics_hz  # SAPIEN takes a drive's limit as an impulse per physics step
+        if item.get("drive") is not None:
+            entity.remove_component(item["drive"])
+        axis = sapien.Pose() if joint["kind"] == "slide" else sapien.Pose(q=[0.7071068, 0, -0.7071068, 0])  # the joint's x: back into the cabinet, or up
+        drive = self._scene.create_drive(None, pose * axis, entity, axis)
+        for lock in (drive.set_limit_y, drive.set_limit_z):
+            lock(0, 0)
+        drive.set_limit_cone(0, 0)
+        drive.set_drive_property_swing(1e4, 1e2, 1e6, "force")  # the limit alone lets it lean by up to 12 deg
+        if joint["kind"] == "slide":
+            drive.set_limit_x(-joint["high"], -joint["low"])
+            drive.set_limit_twist(0, 0)
+            drive.set_drive_property_x(0, 4000.0, brake, "force")
+        else:
+            drive.set_limit_x(0, 0)
+            drive.set_limit_twist(joint["low"], joint["high"])
+            drive.set_drive_property_twist(0, 20.0, brake, "force")
+        item["drive"], item["anchor"] = drive, pose
+
+    def joint_at(self, item):
+        """How far a drawer is out (m), or how far a knob is turned from its mark (rad, to the left)."""
+        rel = item["anchor"].inv() * item["actor"].get_pose()
+        return float(-rel.p[0]) if item["joint"]["kind"] == "slide" else float((2 * np.arctan2(rel.q[3], rel.q[0]) + np.pi) % (2 * np.pi) - np.pi)
+
+    def _show_shell(self, item):
+        if "shell" in item:
+            hidden = self.is_hidden(item)
+            item["shell"]["actor"].set_pose(sapien.Pose(item["actor"].get_pose().p + [0, 0.5, 0]) if hidden else item["anchor"])
+
+    def _drop_actors(self, item):
+        self._scene.remove_actor(item["actor"])  # its joint goes with it
+        if "shell" in item:
+            self._scene.remove_actor(item["shell"]["actor"])
+
+    def solids(self, item):
+        """Everything of an item that is in the way: itself, and for a jointed one also its handle and what stands still around it."""
+        return [item, *(item[k] for k in ("handle", "shell") if k in item)]
+
+    @property
+    def objects(self):
+        """What can be picked up, and then the handles, which can be held too."""
+        return [*super().objects, *(it["handle"] for it in self.items if "handle" in it)]
 
     @staticmethod
     def _body(item):
@@ -373,6 +449,9 @@ class LabEnv(KittingEnv):
             for p, h in panels:
                 builder.add_box_collision(sapien.Pose(p), h, material=touch)
                 builder.add_box_visual(sapien.Pose(p), h, material=look)
+        elif spec.shape == "parts":
+            center = np.array(spec.extra["center"], float)
+            self._add_parts(builder, spec.extra["parts"], touch, spec)
         else:
             raise ValueError(f"unknown shape {spec.shape}")
         actor = builder.build(name=key)
@@ -403,8 +482,25 @@ class LabEnv(KittingEnv):
             shape.set_min_patch_radius(0.004)
         item = dict(key=key, kind=spec.kind, id=spec.id, name=name, actor=actor, size=size, center=center, mesh_turn=turn,
                     slots=slots, mass=spec.mass, fixed=fixed, text=spec.text, model=spec.model, variant=spec.variant)
+        if "opening" in spec.extra:
+            item["opening"] = np.array([*spec.extra["opening"], size[2]])
+        if "joint" in spec.extra:
+            shell = self._scene.create_actor_builder()
+            shell.set_physx_body_type("kinematic")
+            self._add_parts(shell, spec.extra["shell"], touch, spec)
+            whole, (mid, grip) = np.array(spec.extra["shell_size"], float), spec.extra["handle"]
+            part = dict(id="", mesh_turn=sapien.Pose(), slots={}, mass=spec.mass, fixed=False, text="", of=item)
+            item.update(joint=spec.extra["joint"], at=0.0, drive=None, anchor=sapien.Pose(),
+                        shell=dict(part, key=f"{key}_shell", kind="surface", name=f"{name} shell", actor=shell.build(name=f"{key}_shell"), size=whole, center=np.array([0, 0, whole[2] / 2])),
+                        handle=dict(part, key=key, kind="object", name=f"{name} handle", actor=actor, size=np.array(grip, float), center=np.array(mid, float)))
         self.items.append(item)
         return item
+
+    @staticmethod
+    def _add_parts(builder, parts, touch, spec):
+        for p, size, color in parts:
+            builder.add_box_collision(sapien.Pose(p), np.array(size) / 2, material=touch)
+            builder.add_box_visual(sapien.Pose(p), np.array(size) / 2, material=visuals.material(color, spec.roughness, spec.metallic))
 
     # ---- reset and restore ----
     def reset(self, *, seed=None, options=None):
@@ -420,7 +516,7 @@ class LabEnv(KittingEnv):
 
     def _clear(self):
         for it in self.items:
-            self._scene.remove_actor(it["actor"])
+            self._drop_actors(it)
         self.items, self._contacts_valid = [], False
 
     def reset_world(self, reset_info=None):
@@ -430,7 +526,11 @@ class LabEnv(KittingEnv):
         for o in reset_info["items"]:
             spec = copy.deepcopy(catalog.get(o["id"]))
             spec.text = o.get("text", spec.text)
-            self._build_item(spec, o["name"], o.get("fixed", False))["actor"].set_pose(sapien.Pose(o["pose"][:3], o["pose"][3:]))
+            item = self._build_item(spec, o["name"], o.get("fixed", False))
+            if "joint" in item:
+                self._anchor(item, sapien.Pose(o["anchor"][:3], o["anchor"][3:]))
+            item["actor"].set_pose(sapien.Pose(o["pose"][:3], o["pose"][3:]))
+            self._show_shell(item)
         for it in self.items:
             self._stop(it)
 
@@ -446,14 +546,13 @@ class LabEnv(KittingEnv):
                     spots[i] = (x0 + (x1 - x0) * (d[0] + 1) / 2, y0 + (y1 - y0) * (d[1] + 1) / 2, spots[i][2])
             self._clear()
             for o, (x, y, yaw) in zip(self.scene_spec["objects"], spots):
-                self.add_object(o["id"], x, y, yaw, o.get("name"), o.get("text"), o.get("fixed", False), o.get("z"))
+                self.add_object(o["id"], x, y, yaw, o.get("name"), o.get("text"), o.get("fixed", False), o.get("z"), o.get("at", 0.0))
             for o, it in zip(self.scene_spec["objects"], self.items):
                 if "on" in o:  # stand it on (or in) another object
                     base = self.find(o["on"])
-                    p = it["actor"].get_pose()
                     floor = self._box_frame(base).p[2] - base["size"][2] / 2 - self.table_top_z
                     top = floor + (base["size"][2] if base["kind"] != "container" else 0.02)
-                    it["actor"].set_pose(sapien.Pose(p.p + [0, 0, top + 0.002], p.q))
+                    self._raise(it, top + 0.002)
             if not seed or not self._overlaps(jitter.get("gap", 0.005)):
                 break
         else:
@@ -469,22 +568,25 @@ class LabEnv(KittingEnv):
         for it in self.items:
             if it["name"] in stacked:
                 continue
-            f = self._box_frame(it)
-            r = np.abs(f.to_transformation_matrix()[:2, :2]) @ (it["size"][:2] / 2)
-            boxes.append((f.p[:2], r))
-        return any((np.abs(p - q) < a + b + gap).all() for i, (p, a) in enumerate(boxes) for q, b in boxes[:i])
+            for part in self.solids(it):
+                f = self._box_frame(part)
+                r = np.abs(f.to_transformation_matrix()[:2, :2]) @ (part["size"][:2] / 2)
+                boxes.append((it, f.p[:2], r))
+        return any(one is not two and (np.abs(p - q) < a + b + gap).all() for i, (one, p, a) in enumerate(boxes) for two, q, b in boxes[:i])
 
     def _get_reset_info(self):
         cameras = {c.name: dict(width=c.width, height=c.height, intrinsic=c.get_intrinsic_matrix()) for c in self.cameras}
         return dict(robot=self.lab_robot, scene=self.scene_spec, cameras=cameras, physics=self.physics.to_dict(),
                     items=[dict(id=it["id"], name=it["name"], text=it["text"], fixed=it["fixed"],
-                                pose=np.concatenate([it["actor"].get_pose().p, it["actor"].get_pose().q])) for it in self.items])
+                                pose=np.concatenate([it["actor"].get_pose().p, it["actor"].get_pose().q]),
+                                **(dict(anchor=np.concatenate([it["anchor"].p, it["anchor"].q])) if "joint" in it else {})) for it in self.items])
 
     def set_state(self, object_dict, sim_state, action_dict):
         """Put the robot and the objects already in the scene into a recorded state."""
         for it in self.items:
             pose = np.asarray(object_dict[it["key"]], float)
             it["actor"].set_pose(sapien.Pose(pose[:3], pose[3:]))
+            self._show_shell(it)
             v = np.asarray(sim_state.get("object_velocity", {}).get(it["key"], np.zeros(6)), float)
             self._stop(it)
             self._set_velocity(it, v)
@@ -526,12 +628,18 @@ class LabEnv(KittingEnv):
         return quats
 
     # ---- goals ----
-    def destination(self, goal):
-        """Where a goal's object should end up: frame of the surface or container, its size, and whether it is a container."""
+    def destination(self, goal, whole=False):
+        """Where a goal's object should end up: frame of the surface or container, its size, and whether it is a container.
+        whole: all of a drawer, not just the part that is open."""
         if goal.get("spot") is not None:  # a place on the table itself
             return dict(item=None, frame=sapien.Pose([*goal["spot"], self.table_top_z - 0.005]), size=np.array([SPOT_SIZE, SPOT_SIZE, 0.01]), open=False)
         dest = self.find(goal["dest"])
         frame, size = self._box_frame(dest), dest["size"]
+        if "opening" in dest:
+            size = dest["opening"]
+        elif dest.get("joint", {}).get("kind") == "slide" and not whole:  # only what is out of the cabinet can be reached
+            out = float(np.clip(self.joint_at(dest) - 0.002, 0.001, size[0]))
+            frame, size = frame * sapien.Pose([(out - size[0]) / 2, 0, 0]), np.array([out, size[1], size[2]])
         if goal.get("slot"):
             x, y = dest["slots"][goal["slot"]]
             return dict(item=dest, frame=frame * sapien.Pose([x, y, 0]), size=np.array([SLOT_SIZE, SLOT_SIZE, size[2]]), open=False)
@@ -550,8 +658,9 @@ class LabEnv(KittingEnv):
         return bool(self._between(side))
 
     def held_by(self, side):
-        """The item both fingers of this hand touch, or None."""
-        return next((it for it in self.items if it["key"] in self._between(side)), None)
+        """The item both fingers of this hand touch, or None. Something that can be held comes before the container the fingertips rest on."""
+        both = self._between(side)
+        return min((it for it in self.items if it["key"] in both), key=lambda it: it["kind"] != "object", default=None)
 
     def _between(self, side):
         touching = [set(), set()]
@@ -565,12 +674,14 @@ class LabEnv(KittingEnv):
     def goal_met(self, goal, held=None):
         """in: the object's center is inside the container's walls and its lowest corner is below the rim.
         on: it rests on the slot or object with its center over it. Either way no gripper may touch it."""
-        obj, d = self.find(goal["object"]), self.destination(goal)
+        obj, d = self.find(goal["object"]), self.destination(goal, whole=True)
         if obj["key"] in (self._held() if held is None else held) or self.is_hidden(obj):
             return False
         tf = (d["frame"].inv() * self._box_frame(obj)).to_transformation_matrix()
         corners = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]) / 2 * obj["size"]
         p, lowest, half = tf[:3, 3], (corners @ tf[:3, :3].T + tf[:3, 3])[:, 2].min(), d["size"] / 2
+        if d["item"] and "opening" in d["item"]:  # standing in the hole, not leaning on its rim
+            return bool((np.abs(p[:2]) < half[:2]).all() and lowest < half[2] - 0.012 and tf[2, 2] > 0.97)
         if d["open"]:
             return bool((np.abs(p[:2]) < half[:2] - INSIDE_MARGIN).all() and lowest < half[2])
         return bool((np.abs(p[:2]) < half[:2]).all() and abs(lowest - half[2]) < 0.012)

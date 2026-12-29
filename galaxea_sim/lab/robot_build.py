@@ -223,9 +223,9 @@ def widowx():
     return world([(t, pose([0.20, 0, 0.75]), "")]), dict(right=spec)
 
 
-def yam():
+def yam(right_y=-0.30, stroke=0.0375, long_fingers=False):
     arms, specs = [], {}
-    for side, y in (("left", 0.30), ("right", -0.30)):
+    for side, y in (("left", 0.30), ("right", right_y)):
         t = read_mjcf(SOURCES / "menagerie/i2rt_yam/yam.xml")
         arm_names(t, [f"joint{i}" for i in range(1, 7)], side, [28, 28, 28, 10, 10, 10])
         for f in ("left", "right"):  # each finger is three bodies welded together
@@ -240,11 +240,28 @@ def yam():
         f1, f2 = (inv @ fk[f"{side}_gripper_link_{f}_finger"] for f in ("left", "right"))
         slide = f1[:3, :3] @ np.array(t.joint(f"{side}_left_finger").axis)
         specs[side] = finish_gripper(t, side, f"{side}_link_6", [
-            (f"{side}_gripper_link_left_finger", geared({f"{side}_left_finger": (0.0, 0.0375)})),
-            (f"{side}_gripper_link_right_finger", geared({f"{side}_right_finger": (0.0, -0.0375)}))], (0, 0, 1), slide)
+            (f"{side}_gripper_link_left_finger", geared({f"{side}_left_finger": (0.0, stroke)})),
+            (f"{side}_gripper_link_right_finger", geared({f"{side}_right_finger": (0.0, -stroke)}))], (0, 0, 1), slide)
+        if long_fingers:
+            black = ((0.012, 0.012, 0.013, 1.0), *DARK[1:]) if len(DARK) > 1 else ((0.012, 0.012, 0.013, 1.0),)
+            for l in t.values():
+                l.visuals = [(m, *black) for m, *_ in l.visuals]
+            for k, s in ((1, 1), (2, -1)):  # printed fingers that carry on past the maker's pads and sit 3.5 cm above them
+                finger, tip = t[f"{side}_gripper_finger_link{k}"], 0.070 - PAD  # tips 7 cm ahead of the hand frame
+                plate = trimesh.creation.box([tip + 0.02, 0.005, 0.026], pose([(tip - 0.02) / 2, s * 0.0025, 0.034]))
+                rib = trimesh.creation.box([tip + 0.01, 0.010, 0.006], pose([(tip - 0.03) / 2, s * 0.009, 0.034]))
+                foot = trimesh.creation.box([0.022, 0.012, 0.045], pose([-0.012, s * 0.008, 0.022]))
+                finger.visuals += [(m, *black) for m in (plate, rib, foot)]
+                finger.collisions += [plate.copy()]
         arms.append((t, pose([0.10, y, 0.75]), ""))
     t = world(arms)
-    return add_stand(add_stand(t, 0.08, 0.30, 0.75, (0.08, 0.08)), 0.08, -0.30, 0.75, (0.08, 0.08)), specs
+    return add_stand(add_stand(t, 0.08, 0.30, 0.75, (0.08, 0.08)), 0.08, right_y, 0.75, (0.08, 0.08)), specs
+
+
+def yam_real():
+    """The YAM pair in our lab, as its December recordings show it: long printed fingers, black arms, further apart. The finger
+    shape and the distance between the arms are read from the pictures, not measured. See xmem/REAL2SIM.md."""
+    return yam(right_y=-0.43, stroke=0.048, long_fingers=True)
 
 
 def ur5(top=1.52, half=0.30):
@@ -382,7 +399,7 @@ def tienkung():
     return out.attach(t, "pelvis_lean"), specs
 
 
-BUILDERS = dict(franka=franka, widowx=widowx, yam=yam, ur5=ur5, galbot=galbot, agibot=agibot, tienkung=tienkung)
+BUILDERS = dict(franka=franka, widowx=widowx, yam=yam, yam_real=yam_real, ur5=ur5, galbot=galbot, agibot=agibot, tienkung=tienkung)
 
 
 def build(name):

@@ -181,7 +181,11 @@ class ScriptedPolicy(sk.ScriptedPolicy):
     def _without(env, some, do):
         """Call do(env) as if some items were not there. env.target is a position in the list, so it moves along."""
         items, index, target = env.items, env.target, env.objects[env.target]
-        env.items = [it for it in items if it is target or not any(it is s for s in some)]
+        gone = lambda it: it is not target and any(it is s for s in some)  # noqa: E731
+        env.items = [it for it in items if not gone(it)]
+        for it in items:  # a drawer's cabinet and handle are not items of their own
+            if "joint" in it and not env.is_hidden(it):
+                env.items += [it["shell"], *([it["handle"]] if gone(it) == (it["handle"] is target) else [])]
         env.target = next(i for i, it in enumerate(env.objects) if it is target)
         try:
             do(env)

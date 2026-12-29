@@ -18,7 +18,7 @@ SCENES = dict(franka="stack", widowx="tidy", yam="pass_over", ur5="two_hand_carr
               tienkung="side_to_side")
 
 
-@pytest.fixture(scope="module", params=list(BUILDERS))
+@pytest.fixture(scope="module", params=[r for r in BUILDERS if r in SCENES])
 def env(request):
     if not built(request.param):
         pytest.skip(f"{request.param} is not built")

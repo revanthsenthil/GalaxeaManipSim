@@ -5,7 +5,7 @@ and adds seven robots to the R1 Lite and R1 Pro.
 
 ![The same kitting layout, before on top and after below](lab_before_after.webp)
 
-`KittingEnv` and `collect_kitting.py` are unchanged.
+`KittingEnv` and `collect_kitting.py` are unchanged. New here? Read [START_HERE.md](START_HERE.md).
 
 ## Set up
 
@@ -51,7 +51,7 @@ Each batch gets a folder in `runs/`: `summary.json`, `episodes.csv`, and per epi
 `video.mp4`. A crashed episode counts as a failure. `episode.h5` holds everything needed to play it back exactly.
 
 **Long tasks from small skills:** `rollout --task tower_and_back --robot yam`. The skills, the method, the math and the measured rates are
-in [SKILLS.md](SKILLS.md). **What a model holds in mind meanwhile:** [LATENTS.md](LATENTS.md).
+in [SKILLS.md](SKILLS.md). **Real recordings in here:** [REAL2SIM.md](REAL2SIM.md). **What a model holds in mind meanwhile:** [LATENTS.md](LATENTS.md).
 
 ## Scenes
 
@@ -107,7 +107,8 @@ mounted that way. The server handles one simulator at a time.
 
 `yam` runs on the published `g05-base` weights. With no extra training it put the red cube in the basket in 2 of 10
 layouts (`cube_bowl`, seeds 11-20, 40 s limit; 95% range 6-51%). Settings were chosen on seeds 1-4, which are not in that
-score. It picked the cube up in 9 of the 10. Two failures left the cube standing on the basket's rim. The number depends on these choices:
+score. It picked the cube up in 9 of the 10. Two failures left the cube standing on the basket's rim. On the wide scene, where the cube and the
+basket can be anywhere in reach, it is 3 of 30 (`runs/g05_yam_wide`, seeds 1-30; 95% range 4-26%). The numbers depend on these choices:
 
 - Settings: `g05-base` has the YAM scaling numbers but no published YAM settings. Joint order, cameras and scaling mode are
   copied from the R1 Lite's.

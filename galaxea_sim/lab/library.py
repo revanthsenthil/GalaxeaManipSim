@@ -19,6 +19,9 @@ from .episode import Episode
 from .skills import DROP_GAP, PASS_OVER, TWO_HANDS, LabPlanner, ScriptedPolicy, sk
 
 TASKS_DIR = Path(__file__).parent / "tasks"
+GO_ROUND = (0, 30, -30, 60, -60, 90, -90)  # deg the hand may turn about what it holds upright, to get somewhere
+SWEPT = 0.06  # m, how close to the spot swept things must lie
+OPENED, CLOSED = 0.10, 0.004  # m a drawer comes out when it is opened, and may stay out when it is closed
 TOUCH_TILTS = (0, 20, 35, 50, 65)  # deg from fingers down, for taps and pushes
 UP = np.array([0.0, 0.0, 1.0])
 
@@ -38,7 +41,7 @@ class Hands(ScriptedPolicy):
 
     def __init__(self, seed=0):
         super().__init__(seed)
-        self.took, self.over, self.until, self.look_ahead, self.touched = None, None, None, False, False
+        self.took, self.over, self.until, self.look_ahead, self.touched, self.then = None, None, None, False, False, None
 
     def start(self, env):
         if self.planner is None and hasattr(env.robot, "grippers"):
@@ -61,10 +64,10 @@ class Hands(ScriptedPolicy):
     @staticmethod
     def holding(env):
         """side -> the object in that hand."""
-        return {s: it for s in env.arm_sides if (it := env.held_by(s)) is not None and it["kind"] == "object"}
+        return {s: it for s in env.arm_sides if (it := env.held_by(s)) is not None and (it["kind"] == "object" or "handle" in it)}
 
     def holders(self, env, obj):
-        return [s for s, it in self.holding(env).items() if it is obj]
+        return [s for s, it in self.holding(env).items() if it["key"] == obj["key"]]  # a handle has its drawer's key
 
     def hand(self, env, side):
         return getattr(env.robot, f"{side}_ee_link").entity_pose
@@ -85,19 +88,39 @@ class Hands(ScriptedPolicy):
         self.goal = dest or dict(object=obj["key"], dest=None, slot=None)
         self.look_ahead = dest is not None
 
-    def _set_obstacles(self, env):
-        """What the other hand holds is not an obstacle: it already touches the robot."""
-        self._without(env, list(self.holding(env).values()), super()._set_obstacles)
+    def _set_obstacles(self, env, but=()):
+        """What the other hand holds is not an obstacle: it already touches the robot. A knob is its own handle."""
+        part = env.objects[env.target].get("of")
+        but = [*but, *self.holding(env).values(), *([part] if part and part["joint"]["kind"] == "turn" else [])]
+        self._without(env, but, super()._set_obstacles)
 
     def _drop_pose(self, env, side, obj, q, hand):
         if self.stage == "grasp IK" and not self.look_ahead:  # no destination known yet: any grasp that can lift will do
             if hasattr(env.robot, "grippers"):
                 a = t3d.quaternions.quat2mat(q)[:, 0]
-                self.folds = self._folds(env, side, [(hand - a * sk.PRE_GRASP, q), (hand, q), (hand + UP * sk.LIFT, q)], free=(1, 2))
+                after = self._afterwards(env, obj, hand, q)
+                self.folds = self._folds(env, side, [(hand - a * sk.PRE_GRASP, q), (hand, q), *after], free=range(1, 2 + len(after)))
                 if not self.folds:
                     return None
             return hand, q
         return super()._drop_pose(env, side, obj, q, hand)
+
+    def _afterwards(self, env, obj, p, q):
+        """Where a hand at (p, q) goes once it has grasped: up, or whatever self.then says: along a vector, or round by some degrees."""
+        if not self.then or "into" in self.then:
+            return [(p + UP * sk.LIFT, q)]
+        if "by" in self.then:
+            return [(p + self.then["by"] * t, q) for t in (0.5, 1.0)]
+        middle, n, out = env._box_frame(obj).p, max(1, int(np.ceil(abs(self.then["degrees"]) / 30))), []
+        for k in range(1, n + 1):
+            spin = sk._qz(np.deg2rad(self.then["degrees"]) * k / n)
+            out.append((middle + t3d.quaternions.quat2mat(spin) @ (p - middle), t3d.quaternions.qmult(spin, q)))
+        return out
+
+    def _gets_off(self, env, obj, side, p, q, a):
+        """Whether the hand can still back out or up at the far end of the motion, where the arm may be folded to its limit."""
+        end, _ = self._afterwards(env, obj, p, q)[-1]
+        return self._ik_ok(env, side, end, q) and any(self._ik_ok(env, side, end + away, q) for away in (UP * 0.10, -a * 0.10))
 
     def _need(self, path, why):
         if path is None:
@@ -219,14 +242,19 @@ class Hands(ScriptedPolicy):
         self._target_obstacle(False)
         yield self._need(self._carry_to(env, point, self.holders(env, obj)[0], obj), "no way to stand and reach there")
 
-    def reach(self, env, obj, dest=None, end=False):
+    def reach(self, env, obj, dest=None, end=False, then=None):
         """Bring an empty, open hand to just before a grasp. dest: choose a grasp that can also put it there. end: take a long
-        object by its near end, so that the other hand can take it over."""
+        object by its near end, so that the other hand can take it over. then: choose a grasp with which the hand can also move
+        by a vector, dict(by=...), or turn, dict(degrees=...), instead of up, or later go down into a container with it, dict(into=dest)."""
         free = [s for s in env.arm_sides if s not in self.holding(env)]
         if not free:
             raise SkillFailed("no free hand")
         self.aim(env, obj, dest)
-        self._set_obstacles(env)
+        self.then = then
+        if then and "by" in then and "joint" in obj.get("of", {}) and then["by"] @ self.axis(env, obj) < 0:
+            self._set_obstacles(env, self._goes_along(env, obj))  # the hand will be where the open drawer and what is in it are now
+        else:
+            self._set_obstacles(env)
         self._target_obstacle(False)
         self.stage, self.folds, self.there, self.dropping, self.over = "grasp IK", [], None, None, None
         if self.two_handed(env, obj):
@@ -249,16 +277,21 @@ class Hands(ScriptedPolicy):
             grasps = [g for g in self._grasps(env, obj) if g[0] in free]
             if not grasps:
                 raise SkillFailed("too wide for the fingers")
+            if then and "into" in then:
+                grasps = self._can_dip(env, obj, then["into"], grasps)
+            elif then and "by" in then and "of" in obj:  # first those from which the hand can also leave the handle afterwards
+                gets_off = {id(g): self._gets_off(env, obj, *g) for g in grasps}
+                grasps = sorted(grasps, key=lambda g: not gets_off[id(g)])
             for side, g, q, a in grasps:
                 pre = g - a * sk.PRE_GRASP
                 self._target_obstacle(False)
-                if not (self._ik_ok(env, side, g, q) and self._ik_ok(env, side, g + UP * sk.LIFT, q)):
+                if not (self._ik_ok(env, side, g, q) and self._ik_ok(env, side, *self._afterwards(env, obj, g, q)[-1])):
                     continue
                 self._target_obstacle(True)
                 if self._ik_ok(env, side, pre, q) and self._drop_pose(env, side, obj, q, g) is not None:
                     break
             else:
-                raise SkillFailed("no grasp within reach" + (" that can also put it there" if dest else ""))
+                raise SkillFailed("no grasp within reach" + (" that can also put it there" if dest else " that can also move it" if then else ""))
             hands = {side: (g, q)}
             yield self._grip(env, "open", [side])
             self.stage = "pre-grasp"
@@ -274,7 +307,10 @@ class Hands(ScriptedPolicy):
             yield self._need(self._both(env, hands, 20), "no straight way in")
         else:
             (side, (p, q)), = hands.items()
-            yield self._need(self._line(env, side, p, q), "no straight way in")
+            path = self._line(env, side, p, q)
+            if path is None and "of" in obj:  # a handle is close to what it belongs to: go in without the planner's safety margin
+                path = self._both(env, hands, 20)
+            yield self._need(path, "no straight way in")
         yield self._grip(env, "close", list(hands))
 
     def _shift(self, env, sides, by, steps):
@@ -342,7 +378,22 @@ class Hands(ScriptedPolicy):
         if len(sides) == 2:
             yield self._need(self._shift(env, sides, UP * self.over["down"], 24), "no way down")
             return
+        d = env.destination(dest)
+        if obj["size"][2] > 2 * max(obj["size"][:2]) and not d["open"]:  # a tall thing that got askew in the hand would fall over
+            p, q, lean = self._upright(env, sides[0], obj, d["frame"].p + UP * (d["size"][2] / 2 + DROP_GAP))
+            if lean > np.deg2rad(3) and (path := self._both(env, {sides[0]: (p, q)}, 24)) is not None:
+                yield path
+                return
         yield self._need(self._line(env, sides[0], self.over["above"] - UP * (sk.CLEAR - sk.RELEASE), self.over["q"]), "no way down")
+
+    def _upright(self, env, side, obj, point, turn=0):
+        """The hand's pose that has the lower end of what it holds at this point, standing up, and how far (rad) it leans now."""
+        m, hand = env._box_frame(obj).to_transformation_matrix(), self.hand(env, side)
+        end, axis = m[:3, 3] - m[:3, 2] * obj["size"][2] / 2, np.cross(m[:3, 2], UP)
+        lean = np.arctan2(np.linalg.norm(axis), m[2, 2])
+        fix = t3d.quaternions.axangle2quat(axis / np.linalg.norm(axis), lean) if lean > 0.005 else np.array([1.0, 0, 0, 0])
+        fix = t3d.quaternions.qmult(sk._qz(np.deg2rad(turn)), fix)
+        return point + t3d.quaternions.quat2mat(fix) @ (hand.p - end), t3d.quaternions.qmult(fix, hand.q), lean
 
     def set_down(self, env, obj):
         """Put it down right below, on whatever is there."""
@@ -477,7 +528,7 @@ class Hands(ScriptedPolicy):
     def push(self, env, obj, spot):
         """Slide it along the table to a spot with closed fingers."""
         self.aim(env, obj)
-        self._set_obstacles(env)
+        self._set_obstacles(env, self._goes_along(env, obj) if "of" in obj else ())
         frame = env._box_frame(obj)
         way = np.array([*(np.asarray(spot, float) - frame.p[:2]), 0.0])
         dist = np.linalg.norm(way)
@@ -666,6 +717,241 @@ class Hands(ScriptedPolicy):
         yield self._grip(env, "open", self.holders(env, obj))
         yield [env.hold_action] * 10
 
+    # with something in hand that is not lifted: handles, knobs, spoons, pegs
+    @staticmethod
+    def axis(env, obj):
+        """The way a drawer opens, in the world."""
+        return -obj["of"]["anchor"].to_transformation_matrix()[:3, 0]
+
+    @staticmethod
+    def _goes_along(env, obj):
+        """What moves together with a handle: its drawer, and what is in it."""
+        return [obj["of"], *(it for it in env.items if it["kind"] == "object" and env.goal_met(dict(object=it["key"], dest=obj["key"], slot=None), held=set()))]
+
+    def _calm_line(self, env, side, p, q):
+        """A straight line, but none in which the arm swings over to another way of folding (the R1 planner's lines can)."""
+        path, n_left, now = self._line(env, side, p, q), len(env.left_arm_joint_indices), env.robot.get_qpos()
+        if path is None:
+            return None
+        arm = np.array([now[getattr(env, f"{side}_arm_joint_indices")], *(a[slice(0, n_left) if side == "left" else slice(n_left + 1, n_left + 1 + len(env.right_arm_joint_indices))] for a in path)])
+        return path if np.abs(np.diff(arm, axis=0)).max() < 0.4 else None
+
+    def pull(self, env, obj, by):
+        """Move what is held straight along an axis without lifting it. by: a vector, or for a drawer how far (m) it opens."""
+        sides, by = self.holders(env, obj), self.vector(env, obj, by)
+        self.aim(env, obj)
+        self._set_obstacles(env)
+        self._target_obstacle(False)
+        steps, goals = max(12, int(np.linalg.norm(by) / 0.006)), {s: (self.hand(env, s).p + by, self.hand(env, s).q) for s in sides}
+        yield self._need(self._both(env, goals, steps) or (self._calm_line(env, sides[0], *goals[sides[0]]) if len(sides) == 1 else None), "no straight way for the hand")
+
+    def vector(self, env, obj, by):
+        by = np.asarray(by, float)
+        return self.axis(env, obj) * by if by.ndim == 0 else np.array([*by[:2], 0.0])
+
+    def twist(self, env, obj, degrees):
+        """Turn what is held about the vertical where it stands, like a knob."""
+        self.aim(env, obj)
+        sides, spin = self.holders(env, obj), lambda angle: sk._qz(np.deg2rad(angle))  # noqa: E731
+        center, start = env._box_frame(obj).p, {s: self.hand(env, s) for s in sides}
+        turned = lambda angle: {s: (center + t3d.quaternions.quat2mat(spin(angle)) @ (h.p - center), t3d.quaternions.qmult(spin(angle), h.q)) for s, h in start.items()}  # noqa: E731
+        if (path := self._both(env, turned(degrees), max(15, int(abs(degrees) / 3)))) is not None:
+            yield path
+        else:  # bit by bit, along the joints that the grasp was chosen for
+            for angle in np.linspace(0, degrees, max(2, int(np.ceil(abs(degrees) / 5))) + 1)[1:]:
+                (side, (p, q)), = turned(angle).items()
+                yield self._need(self._calm_line(env, side, p, q), "the wrist cannot turn that far")
+        yield [env.hold_action] * 5
+
+    def _tips(self, env, side):
+        """How high the fingertips are: 3 cm past the middle of the pads."""
+        hand = self.hand(env, side)
+        return (hand.p + t3d.quaternions.quat2mat(hand.q) @ self._local_approach(env, side) * (sk.PAD + 0.03))[2]
+
+    @staticmethod
+    def _dip(obj, d, tips):
+        """How far below a container's rim the lower end of an object can go, if the fingertips are `tips` above that end."""
+        if "opening" in (d["item"] or {}):
+            return float(np.clip(tips - 0.012, 0.006, d["size"][2] - 0.010))
+        return max(min(d["size"][2] - 0.018, tips - 0.004), 0.015)  # the fingers stay out if the object is long enough
+
+    def _can_dip(self, env, obj, dest, grasps, most=8):
+        """The same grasps, but first those with which the hand can also hold the object down in that container, and move it round in it."""
+        d, frame, good, low_grip = env.destination(dest), env._box_frame(obj), [], []
+        rim, end = d["frame"].p + UP * d["size"][2] / 2, frame.p - UP * obj["size"][2] / 2
+        self._set_obstacles(env, [d["item"]])
+        self._target_obstacle(False)
+        round_ = [np.zeros(3)] if "opening" in d["item"] else [0.025 * np.array([np.cos(a), np.sin(a), 0]) for a in np.arange(4) * np.pi / 2]
+        for grasp in grasps:
+            side, g, q, a = grasp
+            tips = (g + a * (sk.PAD + 0.03) - end)[2]
+            low = rim - UP * self._dip(obj, d, tips)
+            for turn in GO_ROUND:
+                spin = sk._qz(np.deg2rad(turn))
+                if all(self._ik_ok(env, side, low + r + t3d.quaternions.quat2mat(spin) @ (g - end), t3d.quaternions.qmult(spin, q)) for r in round_):
+                    (good if tips > 0.022 else low_grip).append(grasp)  # with a low grip the fingers come close to the rim
+                    break
+            if len(good) == most:
+                break
+        self._set_obstacles(env)
+        good += low_grip
+        return [*good, *(g for g in grasps if not any(g is one for one in good))]
+
+    def stir(self, env, obj, dest, times=2):
+        """Dip what is held into a container and move it round in circles, then raise it again."""
+        (side, *_), d = self.holders(env, obj), env.destination(dest)
+        self.aim(env, obj)
+        self._set_obstacles(env, [d["item"]])  # the fingertips go right down to its rim
+        self._target_obstacle(False)
+        rim = d["frame"].p[2] + d["size"][2] / 2
+        frame, start = env._box_frame(obj), self.hand(env, side)
+        bottom = frame.p[2] - obj["size"][2] / 2
+        low = rim - self._dip(obj, d, self._tips(env, side) - bottom)
+        room = float(d["size"][:2].min() / 2 - max(obj["size"][:2]) / 2 - 0.012)
+        ways = ((min(s, room), t, np.array([x, 0.0]) if s + abs(x) <= room else None) for x in (0, -0.02, 0.02) for s in (0.035, 0.025, 0.018) for t in GO_ROUND)
+        for size, turn, aside in ways:  # the hand may go round what it holds, and the circle need not be in the very middle
+            if aside is None:
+                continue
+            middle = np.array([*(d["frame"].p[:2] + aside - frame.p[:2]), low - bottom])
+            spin = sk._qz(np.deg2rad(turn))
+            q, held = t3d.quaternions.qmult(spin, start.q), t3d.quaternions.quat2mat(spin) @ (start.p - frame.p)
+            circle = lambda at: [frame.p + held + middle + size * np.array([np.cos(a), np.sin(a), 0]) for a in np.linspace(at, at + 2 * np.pi, 13)]  # noqa: B023, E731
+            if not all(self._ik_ok(env, side, p, q) for p in circle(0)[:12:3]):
+                continue
+            for ring in map(circle, np.deg2rad([180, 90, -90, 0])):  # start on the robot's side if that works
+                if (over := self._both(env, {side: (ring[0] + UP * (rim + 0.015 - low), q)}, 15 + abs(turn) // 3)) is not None:
+                    break
+            else:
+                continue
+            yield over
+            yield self._need(self._both(env, {side: (ring[0], q)}, 20), "no way down into it")
+            for p in ring[1:] * int(times):
+                if (path := self._both(env, {side: (p, q)}, 3) or self._calm_line(env, side, p, q)) is None:
+                    break
+                yield path
+            up = self._both(env, {side: (start.p, start.q)}, 20) or self._shift(env, [side], UP * (rim + 0.03 - low), 20)
+            yield self._need(up, "no way up")
+            if path is not None:
+                return
+        raise SkillFailed("the hand cannot follow the circle")
+
+    def insert(self, env, obj, dest):
+        """Lower what is held into a tight hole. When it catches, back up a little and feel around the middle in a growing spiral."""
+        (side, *_), d = self.holders(env, obj), env.destination(dest)
+        self.aim(env, obj)
+        self._set_obstacles(env, [d["item"]])
+        self._target_obstacle(False)
+        top, half = d["frame"].p + UP * d["size"][2] / 2, obj["size"][2] / 2
+
+        def goal(shift, height, turn=0):
+            """The hand's pose that has its lower end, upright, over the hole's middle + shift, at this height above the rim."""
+            return self._upright(env, side, obj, top + [*shift, height], turn)[:2]
+
+        def to(*where, steps):
+            return self._both(env, {side: goal(*where)}, steps) or self._calm_line(env, side, *goal(*where))
+
+        def end():
+            m = env._box_frame(obj).to_transformation_matrix()
+            return (m[:3, 3] - m[:3, 2] * half - top)[2]
+        depth = self._dip(obj, d, self._tips(env, side) - (env._box_frame(obj).p[2] - half))
+        stuck, turns = 0, [t for t in GO_ROUND if self._ik_ok(env, side, *goal((0, 0), -depth, t))] or [0]
+        self.tried = 0
+        for shift in [np.zeros(2), *(r * np.array([np.cos(a), np.sin(a)]) for r in (0.0015, 0.003, 0.0045) for a in np.arange(6) * np.pi / 3)]:
+            self.tried += 1
+            if self.tried == 1:
+                path = next((path for t in turns if (path := to(shift, 0.006, t, steps=18 + abs(t) // 3)) is not None), None)
+            else:
+                path = to(shift, 0.006, steps=8)
+            for height in [*np.arange(0.0, -depth, -0.006), -depth]:
+                if path is None:
+                    break
+                yield path
+                if end() > height + 0.009:  # the hand went down and it did not
+                    break
+                path = to(shift, height, steps=5)
+            else:
+                if path is not None:
+                    yield path
+            if -end() > min(depth - 0.002, 0.009):  # with a low grip the fingers reach the rim early: it falls the rest of the way
+                return
+            stuck += path is None
+            if stuck == 3:
+                break
+        yield self._need(self._up(env, side), "no way up")  # out of the hole, so that the next try does not carry it through the wall
+        raise SkillFailed("it does not go in")
+
+    def tip_over(self, env, obj):
+        """Topple something that stands, with closed fingers high up on its side."""
+        self.aim(env, obj)
+        self._set_obstacles(env)
+        frame, height, poses = env._box_frame(obj), obj["size"][2], []
+        rot, near = frame.to_transformation_matrix()[:3, :3], np.sign(frame.p[1]) or 1.0
+        others = [env._box_frame(p).p[:2] for it in env.items if it is not obj and it["kind"] != "surface" and not env.is_hidden(it) for p in env.solids(it)]
+        high = frame.p + UP * (0.30 * height)
+        thin = int(np.argmin(obj["size"][:2]))  # it falls most easily over its long edge
+        ways = [s * rot[:, i] for i in (thin, 1 - thin) for s in (1, -1)]
+        for way in sorted(ways, key=lambda w: -w[0] * 0.2 + near * w[1] * 0.1):
+            way = np.array([*way[:2], 0]) / np.linalg.norm(way[:2])
+            half = np.abs(rot.T @ way) @ (obj["size"] * [1, 1, 0]) / 2
+            lands = frame.p + way * height * 0.8
+            if not self._over_table(env, lands) or any(np.linalg.norm(o - lands[:2]) < height * 0.5 + 0.03 for o in others):
+                continue
+            ahead = np.arctan2(way[1], way[0])
+            for s, q, a in self._touch_poses(env, obj, [((ahead + k * np.pi / 2 + np.pi / 2) % np.pi) - np.pi / 2 for k in (0, 1)]):
+                behind = high - way * (half + 0.05) - a * sk.PAD
+                poses.append((s, q, [behind + UP * 0.06, behind, high + way * (half + 0.03) - a * sk.PAD]))
+        side = None
+        for side, what in self._touch(env, obj, poses, (2,)):
+            if what is None:
+                yield self._grip(env, "close", [side], 10)
+            elif isinstance(what, tuple):
+                yield self._need(self._line(env, side, *what), "no straight way for the hand")
+            else:
+                yield what
+        yield self._up(env, side)
+        yield [env.hold_action] * 8
+
+    def sweep(self, env, objs, spot):
+        """One stroke over the table with the broad side of a closed hand: from behind the farthest object to the spot,
+        taking along what lies on the way."""
+        far = {o["key"]: np.linalg.norm(env._box_frame(o).p[:2] - spot) for o in objs}
+        order = [o for o in sorted(objs, key=lambda o: -far[o["key"]]) if far[o["key"]] > SWEPT - 0.01]
+        for i, obj in enumerate(order):
+            try:
+                yield from self._stroke(env, obj, objs, spot)
+                return
+            except SkillFailed as e:
+                if "reach" not in str(e) or i == len(order) - 1:
+                    raise
+
+    def _stroke(self, env, obj, objs, spot):
+        self.aim(env, obj)
+        self._without(env, [o for o in objs if o is not obj], super()._set_obstacles)
+        frame = env._box_frame(obj)
+        way = np.array([*(np.asarray(spot, float) - frame.p[:2]), 0.0])
+        dist = np.linalg.norm(way)
+        way, half = way / dist, max(obj["size"][:2]) / 2
+        low = np.array([*frame.p[:2], frame.p[2] - obj["size"][2] / 2 + (0.030 if hasattr(env.robot, "grippers") else 0.038)])
+        ahead, poses = np.arctan2(way[1], way[0]), []
+        for angles in ([0, 20, -20, 40, -40], [60, -60, 90]):  # the broad side first
+            for s, q, a in self._touch_poses(env, obj, [((ahead + k + np.pi / 2) % np.pi) - np.pi / 2 for k in np.deg2rad(angles)]):
+                behind = low - way * (half + 0.045) - a * sk.PAD
+                poses.append((s, q, [behind + UP * sk.PRE_GRASP, behind, low + way * (dist - half - 0.012) - a * sk.PAD]))
+        for side, what in self._touch(env, obj, poses, (2,)):
+            if what is None:
+                yield self._grip(env, "close", [side], 10)
+            elif isinstance(what, tuple):
+                yield self._need(self._calm_line(env, side, *what) or self._both(env, {side: what}, 40), "no straight way along the table")
+            else:
+                yield what
+        yield self._up(env, side)
+
+    def _up(self, env, side):
+        """Off the table again, by whichever way there is."""
+        back = -t3d.quaternions.quat2mat(self.hand(env, side).q) @ self._local_approach(env, side)
+        ways = (UP * 0.10, UP * 0.06, back * 0.10, back * 0.06, UP * 0.06 + [-0.05, 0, 0], UP * 0.03)
+        return self._need(next((path for by in ways if (path := self._shift(env, [side], by, 15)) is not None), None), "no way up")
+
     def turn_body(self, env, degrees):
         """Turn the body on the spot, with the arms at rest."""
         yield from self.home(env)
@@ -797,6 +1083,54 @@ def _wiped(ep, before, obj, dest, strokes=2):
     return _held(ep, before, obj) and len(at) > 5 and max(_swings(at[:, i], 0.025) for i in (0, 1)) >= 2 * strokes - 2
 
 
+def _pulled(ep, before, obj, by):
+    """It went most of the way along the axis, not sideways or up, and is still in the hand."""
+    by = ep.hands.vector(ep.env, obj, by)
+    at = np.array([t["pose"][:3, 3] for t in ep.trace])
+    off = at[-1] - at[0] - by
+    return _held(ep, before, obj) and np.linalg.norm(off) < max(0.012, 0.15 * np.linalg.norm(by)) and np.ptp(at[:, 2]) < 0.015
+
+
+def _twisted(ep, before, obj, degrees):
+    return _turned(ep, before, obj, degrees) and np.ptp([t["pose"][2, 3] for t in ep.trace]) < 0.015
+
+
+def _dip(ep, obj, dest):
+    """For every moment: how far its lower end was below the rim, and where it was from the container's middle."""
+    d = ep.env.destination(dest)
+    ends = np.array([t["pose"][:3, 3] - t["pose"][:3, 2] * obj["size"][2] / 2 for t in ep.trace]) - d["frame"].p
+    return d["size"][2] / 2 - ends[:, 2], ends[:, :2]
+
+
+def _stirred(ep, before, obj, dest, times=2):
+    deep, at = _dip(ep, obj, dest)
+    at = at[(deep > 0.008) & (np.abs(at) < ep.env.destination(dest)["size"][:2] / 2).all(1)]
+    if len(at) < 10:
+        return False
+    at = at - (at.max(0) + at.min(0)) / 2  # round the middle of its own path
+    turn = np.diff(np.unwrap(np.arctan2(at[:, 1], at[:, 0]))) * (np.linalg.norm(at, axis=1) > 0.010)[1:]
+    return _held(ep, before, obj) and abs(turn.sum()) > 2 * np.pi * (times - 0.25)
+
+
+def _inserted(ep, before, obj, dest):
+    (*_, deep), (*_, at) = _dip(ep, obj, dest)
+    return _held(ep, before, obj) and deep > 0.004 and (np.abs(at) < ep.env.destination(dest)["size"][:2] / 2).all()
+
+
+def _toppled(ep, before, obj):
+    up = ep.env._box_frame(obj).to_transformation_matrix()[:3, :3] @ before["own_up"][obj["key"]]
+    return up[2] < 0.5 and ep.hands._over_table(ep.env, ep.env._box_frame(obj).p)
+
+
+def _farthest(ep, objs, spot, xy=None):
+    return max(np.linalg.norm((xy[o["key"]] if xy else ep.env._box_frame(o).p[:2]) - spot) for o in objs)
+
+
+def _swept(ep, before, objs, spot):
+    """All are there, or something came at least 1 cm nearer."""
+    return _farthest(ep, objs, spot) < SWEPT or any(_farthest(ep, [o], spot) < _farthest(ep, [o], spot, before["xy"]) - 0.01 for o in objs)
+
+
 def _body_turned(ep, before, degrees):
     key = "yaw" if "yaw" in ep.env.body.fields else "waist"
     return _arrived(ep, before) and abs(ep.env.body_pose[key] - ep.hands.turned - np.deg2rad(degrees)) < 0.05
@@ -810,7 +1144,7 @@ def _ready(ep, before, obj, **_):
 ATOMIC = [
     Skill("home", (), "move the arms back to the start", _rested),
     Skill("go_to", ("obj", "dest?"), "go to the {obj}", _arrived, can="moving body"),
-    Skill("reach", ("obj", "dest?", "end?"), "reach for the {obj}", _ready, needs=("free hand", "loose {obj}"), gives=("+aimed {obj}",)),
+    Skill("reach", ("obj", "dest?", "end?", "then?"), "reach for the {obj}", _ready, needs=("free hand", "loose {obj}"), gives=("+aimed {obj}",)),
     Skill("grasp", ("obj",), "grasp the {obj}", _held, needs=("aimed {obj}",), gives=("-aimed {obj}", "+held {obj}")),
     Skill("lift", ("obj",), "lift the {obj}", lambda ep, b, obj: _held(ep, b, obj) and _raised(ep, b, obj) > 0.04, needs=("held {obj}",)),
     Skill("turn", ("obj", "degrees"), "turn the {obj} by {degrees} degrees", _turned, needs=("held {obj}",)),
@@ -832,6 +1166,12 @@ ATOMIC = [
     Skill("tilt", ("obj", "degrees?"), "tip the {obj} over and back", _tipped, needs=("held {obj}",)),
     Skill("show", ("obj",), "hold up the {obj}", _shown, needs=("held {obj}",)),
     Skill("drag", ("obj", "spot"), "drag the {obj} to {spot}", _dragged, needs=("held {obj}",)),
+    Skill("pull", ("obj", "by"), "pull the {obj}", _pulled, needs=("held {obj}",)),
+    Skill("twist", ("obj", "degrees"), "twist the {obj} by {degrees} degrees", _twisted, needs=("held {obj}",)),
+    Skill("stir", ("obj", "dest", "times?"), "stir with the {obj} {dest}", _stirred, needs=("held {obj}", "over {obj}")),
+    Skill("insert", ("obj", "dest"), "push the {obj} into the hole {dest}", _inserted, needs=("held {obj}", "over {obj}")),
+    Skill("tip_over", ("obj",), "tip the {obj} over", _toppled, needs=("free hand", "loose {obj}"), retry=True),
+    Skill("sweep", ("objs", "spot"), "sweep {objs} to {spot}", _swept, needs=("free hand",)),
     Skill("wipe", ("obj", "dest", "strokes?"), "rub the {obj} back and forth {dest}", _wiped, needs=("held {obj}", "over {obj}")),
     Skill("drop", ("obj", "dest"), "drop the {obj} {dest}", _at, needs=("held {obj}", "over {obj}"), gives=("-held {obj}", "-over {obj}")),
     Skill("turn_body", ("degrees",), "turn by {degrees} degrees", _body_turned, can="moving body"),
@@ -839,11 +1179,11 @@ ATOMIC = [
 ]
 
 
-def _pick(ep, obj, dest=None, end=False):
+def _pick(ep, obj, dest=None, end=False, then=None):
     if ep.hands.holders(ep.env, obj):
         return []
     go = [("go_to", dict(obj=obj, again=ep.tries - 1))] if ep.env.body is not None else []  # a retry stands a little differently
-    return [*go, ("reach", dict(obj=obj, dest=dest, end=end)), ("grasp", dict(obj=obj)), ("lift", dict(obj=obj))]
+    return [*go, ("reach", dict(obj=obj, dest=dest, end=end, then=then)), ("grasp", dict(obj=obj)), ("lift", dict(obj=obj))]
 
 
 def _place(ep, obj, dest):
@@ -858,6 +1198,7 @@ def _put(ep, obj, dest):
     env, hands = ep.env, ep.hands
     if env.goal_met(dest):
         return [("retreat", dict(obj=obj))] if hands.beside(env, obj) else []
+    _need_open(env, obj, dest)
     if dest.get("anywhere") and ep.last_failure:  # that place did not work: another one
         dest["spot"] = ep.free_spot(obj, choice=ep.tries - 1)
     last, target = ep.last_failure, env.destination(dest)["frame"].p
@@ -923,9 +1264,15 @@ def _drag_to(ep, obj, spot):
             ("release", dict(obj=obj)), ("retreat", dict(obj=obj))]
 
 
+def _need_open(env, obj, dest):
+    if dest["dest"] and "joint" in (item := env.find(dest["dest"])) and env.destination(dest)["size"][0] < max(obj["size"][:2]) + 0.02:
+        raise SkillFailed(f"the {item['name']} is not open")
+
+
 def _drop_in(ep, obj, dest):
     if ep.env.goal_met(dest):
         return []
+    _need_open(ep.env, obj, dest)
     both = dict(obj=obj, dest=dest)
     return [*_clear_hands(ep, obj), ("home", {}), ("pick", both), *_go(ep, obj, dest), ("move_over", both), ("drop", both)]
 
@@ -945,6 +1292,76 @@ def _with_over(what):
         return [("home", {}), ("pick", both), *_go(ep, obj, dest), ("move_over", both), (what, dict(obj=obj) if what == "tilt" else both),
                 ("put", dict(obj=obj, dest=place))]
     return parts
+
+
+def _let_go(ep, obj):
+    return [("release", dict(obj=obj)), ("retreat", dict(obj=obj))]
+
+
+def _get_off(ep, obj):
+    """Free the hand from a handle after a failed try, held or only beside it, or going home would drag it along."""
+    return _let_go(ep, obj) if ep.hands.holders(ep.env, obj) else [("retreat", dict(obj=obj))] if ep.tries > 1 and ep.hands.beside(ep.env, obj) else []
+
+
+def _slide(to):
+    """Take a drawer by its handle and slide it until it is `to` m open. Goes on from wherever it is now."""
+    def parts(ep, obj):
+        by, free = to - ep.env.joint_at(obj["of"]), _get_off(ep, obj)
+        if abs(by) < 0.01 and (to > 0 or abs(by) < CLOSED):
+            return free
+        if to == 0 and ep.tries == 2 and by < -0.03:  # closing needs no grip: push the handle, 8 mm further than it goes, for the fingers' thickness
+            return [*free, ("home", {}), *_go(ep, obj), ("push", dict(obj=obj, spot=(ep.env._box_frame(obj).p + ep.hands.axis(ep.env, obj) * (by - 0.008))[:2]))]
+        goes = 1 if ep.tries < 3 else 2  # two shorter pulls, with a new grasp in between, if no hand can go all the way
+        one = [("home", {}), *_go(ep, obj), ("reach", dict(obj=obj, then=dict(by=ep.hands.axis(ep.env, obj) * by / goes))), ("grasp", dict(obj=obj)),
+               ("pull", dict(obj=obj, by=by / goes)), *_let_go(ep, obj)]
+        return [*free, *one * goes]
+    return parts
+
+
+def _turn_knob(ep, obj, degrees):
+    """Turn a knob until its mark is at `degrees`, in two goes if no hand can turn that far."""
+    left = float(np.rad2deg(np.deg2rad(degrees) - ep.env.joint_at(obj["of"])))
+    free = _get_off(ep, obj)
+    if abs(left) < 5:
+        return free
+    goes = 1 if ep.tries == 1 else min(ep.tries, 3)
+    one = [("home", {}), *_go(ep, obj), ("reach", dict(obj=obj, then=dict(degrees=left / goes))), ("grasp", dict(obj=obj)), ("twist", dict(obj=obj, degrees=left / goes)), *_let_go(ep, obj)]
+    return [*free, *one * goes]
+
+
+def _fetch(ep, obj, dest):
+    """Pick it up for a job over dest. If no grasp suits both places: any grasp, and then by way of the middle of the table."""
+    if ep.last_failure and ep.last_failure[0] == "reach" and "also" in ep.last_failure[1] and ep.tries > 1:
+        try:
+            spot = ep.free_spot(obj, middle=True, choice=ep.tries - 3) if ep.tries > 2 else None
+        except SkillFailed:
+            spot = None
+        if spot is None:
+            return [("home", {}), ("pick", dict(obj=obj, then=dict(into=dest)))]
+        middle = dict(object=obj["key"], dest=None, slot=None, spot=spot, relay=True)
+        return [("home", {}), ("put", dict(obj=obj, dest=middle)), ("home", {}), ("pick", dict(obj=obj, dest=dest, then=dict(into=dest)))]
+    return [("home", {}), ("pick", dict(obj=obj, dest=dest, then=dict(into=dest)))]
+
+
+def _stir_in(ep, obj, dest, times=2):
+    both = dict(obj=obj, dest=dest)
+    if ep.tries == 1:
+        ep.stirrer_from = ep.first_place[obj["key"]] if ep.hands.holders(ep.env, obj) else ep.where_is(obj)
+    back = [("put", dict(obj=obj, dest=ep.stirrer_from))]
+    return [*(back if ep.tries > 1 else []), *_fetch(ep, obj, dest), *_go(ep, obj, dest), ("move_over", both), ("stir", dict(both, times=times)), *back]
+
+
+def _insert_in(ep, obj, dest):
+    if ep.env.goal_met(dest):
+        return []
+    both = dict(obj=obj, dest=dest)
+    pick = [] if ep.hands.holders(ep.env, obj) else _fetch(ep, obj, dest)
+    return [*pick, *_go(ep, obj, dest), ("move_over", both), ("insert", both), ("release", dict(obj=obj)), ("retreat", dict(obj=obj))]
+
+
+def _put_in_drawer(ep, obj, dest):
+    handle = ep.env.find(dest["dest"])["handle"]
+    return [("open_drawer", dict(obj=handle)), ("home", {}), ("put", dict(obj=obj, dest=dest)), ("home", {}), ("close_drawer", dict(obj=handle))]
 
 
 def _gather(ep, objs, dest):
@@ -982,7 +1399,7 @@ def _nudge(ep, obj, by):
 
 
 COMPOSITE = [
-    Skill("pick", ("obj", "dest?", "end?"), "pick up the {obj}", _held, needs=("free hand",), gives=("+held {obj}",), parts=_pick, retry=True),
+    Skill("pick", ("obj", "dest?", "end?", "then?"), "pick up the {obj}", _held, needs=("free hand",), gives=("+held {obj}",), parts=_pick, retry=True),
     Skill("place", ("obj", "dest"), "place the {obj} {dest}", _at, needs=("held {obj}",), gives=("-held {obj}",), parts=_place),
     Skill("put", ("obj", "dest"), "put the {obj} {dest}", _at, parts=_put, retry=True, gives=("-held {obj}",)),
     Skill("put_back", ("obj",), "put the {obj} back where it was", lambda ep, b, obj: ep.env.goal_met(ep.first_place[obj["key"]]),
@@ -1002,11 +1419,23 @@ COMPOSITE = [
     Skill("show_it", ("obj",), "hold up the {obj} and put it back", lambda ep, b, obj: ep.moved(b, obj) < 0.04, parts=_and_back("show")),
     Skill("pour_over", ("obj", "dest"), "tip the {obj} over {dest} and put it back", lambda ep, b, obj, dest: ep.moved(b, obj) < 0.04, parts=_with_over("tilt")),
     Skill("wipe_with", ("obj", "dest"), "wipe with the {obj} {dest} and put it back", lambda ep, b, obj, dest: ep.moved(b, obj) < 0.04, parts=_with_over("wipe")),
+    Skill("open_drawer", ("obj",), "open the {obj}", lambda ep, b, obj: ep.env.joint_at(obj["of"]) > 0.06 and not _held(ep, b, obj), needs=("free hand",), parts=_slide(OPENED), retry=True),
+    Skill("close_drawer", ("obj",), "close the {obj}", lambda ep, b, obj: ep.env.joint_at(obj["of"]) < 0.01 and not _held(ep, b, obj), needs=("free hand",), parts=_slide(0.0), retry=True),
+    Skill("put_in_drawer", ("obj", "dest"), "open the drawer, put the {obj} {dest} and close it",
+          lambda ep, b, obj, dest: ep.env.goal_met(dest) and ep.env.joint_at(ep.env.find(dest["dest"])) < 0.01, parts=_put_in_drawer),
+    Skill("turn_knob", ("obj", "degrees"), "turn the {obj} to {degrees} degrees",
+          lambda ep, b, obj, degrees: abs(np.rad2deg(ep.env.joint_at(obj["of"])) - degrees) < 10 and not _held(ep, b, obj), needs=("free hand",), parts=_turn_knob, retry=True),
+    Skill("stir_in", ("obj", "dest", "times?"), "stir with the {obj} {dest} and put it back", lambda ep, b, obj, dest, times=2: ep.env.goal_met(ep.stirrer_from), parts=_stir_in, retry=True),
+    Skill("insert_in", ("obj", "dest"), "put the {obj} into the hole {dest}", _at, parts=_insert_in, retry=True, gives=("-held {obj}",)),
+    Skill("sweep_to", ("objs", "spot"), "sweep {objs} together at {spot}", lambda ep, b, objs, spot: _farthest(ep, objs, spot) < SWEPT, needs=("free hand",),
+          parts=lambda ep, objs, spot: [("home", {}), *[("sweep", dict(objs=objs, spot=spot))] * len(objs)], retry=True),
     Skill("look_around", ("degrees",), "look around", lambda ep, b, degrees: True, can="moving body",
           parts=lambda ep, degrees: [("turn_body", dict(degrees=d)) for d in (degrees, -2 * degrees, degrees)]),
     Skill("repeat", ("times", "steps"), "do this {times} times", lambda ep, b, times, steps: True, parts=lambda ep, times, steps: steps * times),
 ]
 SKILLS = {s.name: s for s in (*ATOMIC, *COMPOSITE)}
+JOINTED = dict(open_drawer="slide", close_drawer="slide", turn_knob="turn")
+ON_HANDLES = {*JOINTED, "go_to", "reach", "grasp", "pull", "twist", "push", "release", "retreat", "tap", "press", "point_at", "circle"}
 
 
 # ---- plans ----
@@ -1080,6 +1509,12 @@ class Plan:
         for key in ("obj", "other"):
             if key in args:
                 args[key] = self._item(args[key])
+                args[key] = args[key].get("handle", args[key])
+                joint = args[key].get("of", {}).get("joint", {}).get("kind")
+                if name in JOINTED and joint != JOINTED[name]:
+                    raise PlanError(f"{name} needs a {dict(slide='drawer', turn='knob')[JOINTED[name]]}, not the {args[key]['name']}")
+                if joint and name not in ON_HANDLES:
+                    raise PlanError(f"{name} does not work on the {args[key]['name']}: it is not something to pick up")
                 if args[key]["kind"] != "object" or args[key]["fixed"]:
                     raise PlanError(f"the {args[key]['name']} is not something to pick up")
         if "objs" in args:
@@ -1088,6 +1523,11 @@ class Plan:
             args["steps"], args["times"] = [self._step(s) for s in args["steps"]], int(args["times"])
         if args.get("dest") is not None:
             args["dest"] = self._where(args.get("obj") or args["objs"][0], args["dest"])
+            item = self.env.find(args["dest"]["dest"]) if args["dest"]["dest"] else {}
+            for skill_name, has, what in (("put_in_drawer", item.get("joint", {}).get("kind") == "slide", "a drawer"), ("insert_in", "opening" in item, "something with a hole"),
+                                          ("stir_in", item.get("kind") == "container", "a container")):
+                if name == skill_name and not has:
+                    raise PlanError(f"{name} needs {what} to go to, not {given['dest']}")
         for key in ("spot", "by"):
             if key in args:
                 args[key] = np.array(args[key], float)
@@ -1141,7 +1581,7 @@ class PlanEpisode(Episode):
         self.left_in_hand = self.plan.check(self.hands)
         self.instruction = say or "; ".join(self.sentence(n, a) for n, a in self.plan.steps)
         env.goals, env.language_instruction = [], self.instruction
-        self.first_place = {it["key"]: self.where_is(it) for it in env.objects if not env.is_hidden(it)}
+        self.first_place = {it["key"]: self.where_is(it) for it in env.objects if "of" not in it and not env.is_hidden(it)}
         self.expected, self.last_failure = {}, None
         self.reset_info, self.start = env._get_reset_info(), env._get_obs()
         self.result = dict(success=False, scored=True, goals=[], steps=0, reason="not finished")
@@ -1163,7 +1603,7 @@ class PlanEpisode(Episode):
         """A clear place on the table for this object, the nearest one, or the one nearest the middle. choice: 1 for the second
         best that is at least 5 cm away from the best, and so on."""
         env, own = self.env, np.linalg.norm(obj["size"][:2]) / 2
-        others = [(env._box_frame(it).p[:2], np.linalg.norm(it["size"][:2]) / 2) for it in env.items if it is not obj and not env.is_hidden(it)]
+        others = [(env._box_frame(it).p[:2], np.linalg.norm(it["size"][:2]) / 2) for whole in env.items if whole is not obj and not env.is_hidden(whole) for it in env.solids(whole)]
         x0, at = env.tabletop_center_in_world[0], env._box_frame(obj).p[:2]
         # 0.40 and 0.48: R1 Pro's table is farther away, but its arms are not longer
         near = np.array([min(x0 - 0.05, 0.48), 0.0]) if middle else at
@@ -1174,7 +1614,7 @@ class PlanEpisode(Episode):
                 f = env._box_frame(it)
                 local = np.abs(t3d.quaternions.quat2mat(f.q).T @ np.array([s[0] - f.p[0], s[1] - f.p[1], 0.0]))[:2]
                 return np.linalg.norm(np.maximum(local - np.asarray(it["size"][:2]) / 2, 0))
-            around = [it for it in env.items if it is not obj and not env.is_hidden(it)]
+            around = [part for it in env.items if it is not obj and not env.is_hidden(it) for part in env.solids(it)]
             clear = [s for s in spots if np.linalg.norm(s - at) > own + 0.05 and all(gap(s, it) > own + 0.035 for it in around)]
         if not clear:
             raise SkillFailed("no free place on the table")
@@ -1203,8 +1643,10 @@ class PlanEpisode(Episode):
                 return f"in slot {v['slot']}" if v["slot"] else f"{'in' if it['kind'] == 'container' else 'on'} the {it['name']}"
             if key == "objs":
                 return ", ".join(o["name"] for o in v)
-            return v["name"] if isinstance(v, dict) else "a spot" if key in ("spot", "by") else str(v)
-        return SKILLS[name].say.format(**{k: text(k, v) for k, v in args.items() if k != "steps"})
+            if isinstance(v, dict) and "of" in v and SKILLS[name].parts:
+                return v["of"]["name"]
+            return f"{v:.0f}" if key == "degrees" else v["name"] if isinstance(v, dict) else "a spot" if key in ("spot", "by") else str(v)
+        return SKILLS[name].say.format(**{k: text(k, v) for k, v in args.items() if k not in ("steps", "then")})
 
     def _now(self):
         boxes = {it["key"]: self.env._box_frame(it) for it in self.env.items}
@@ -1281,10 +1723,11 @@ class PlanEpisode(Episode):
                     if not skill.ok(self, before, **args):
                         self.last_failure = (name, "the check afterwards failed")
                         raise SkillFailed(f"{name}: the check afterwards failed")
-                if name in ("put", "place", "drop_in"):
+                if name in ("put", "place", "drop_in", "insert_in"):
                     self.expected[args["obj"]["key"]] = args["dest"]
-                elif name in ("grasp", "push", "nudge", "drag_to", "reorient"):
-                    self.expected.pop(args["obj"]["key"], None)
+                elif name in ("grasp", "push", "nudge", "drag_to", "reorient", "tip_over", "sweep"):
+                    for o in args.get("objs") or [args["obj"]]:
+                        self.expected.pop(o["key"], None)
                 self.env.goals = list(self.expected.values())
                 if unit:
                     self.log.append(dict(unit=name, prompt=self.sentence(name, args), first=first, step=len(self.steps), tries=attempt + 1, met=True))

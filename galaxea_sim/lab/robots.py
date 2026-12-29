@@ -61,6 +61,8 @@ SPECS = {s.name: s for s in (
     RobotSpec("yam", "I2RT YAM pair", "two arms", "bimanual_yam",
               # start folded, cameras as in the pictures of allenai's YAM recordings (30 Hz), which G0.5 most likely learned from
               home=dict(left=_YAM, right=_YAM), head=(None, (0.46, 0.0, 1.48), (0.48, 0.0, 0.75), 54), wrist=(0.0, 0.07), wrist_fov=58, open_start=True),
+    RobotSpec("yam_real", "I2RT YAM pair, as in our lab", "two arms", "bimanual_yam",
+              home=dict(left=_YAM, right=_YAM), head=(None, (0.46, 0.0, 1.48), (0.48, 0.0, 0.75), 54), wrist=(0.0, 0.07), wrist_fov=58, open_start=True),
     RobotSpec("ur5", "UR5e pair + Robotiq 2F-85", "two arms", "robomindv2_UR5",
               home=dict(left=_UR, right=[1.17, -np.pi + 1.76, 1.66, -np.pi + 1.70, 1.00, 0.43]),
               head=(None, (-0.02, 0.0, 1.50), (0.50, 0.0, 0.76), 60), view=ROOM, open_start=True),

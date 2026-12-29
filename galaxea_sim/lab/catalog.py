@@ -23,7 +23,7 @@ class ObjectSpec:
     id: str
     name: str                      # what instructions call it
     kind: str = "object"           # object (graspable), container, tray (has slots), surface, prop
-    shape: str = "box"             # box, cylinder, sphere, tray, card, cover, stand, robotwin2, mesh
+    shape: str = "box"             # box, cylinder, sphere, tray, card, cover, stand, robotwin2, mesh, parts (see _part_things)
     size: tuple = (0.04, 0.04, 0.04)  # upright bounding box (x, y, z), m. Filled in from the mesh for mesh shapes
     mass: float = 0.05             # kg
     friction: float = 0.6
@@ -47,6 +47,46 @@ COLORS = dict(red=(0.72, 0.03, 0.03), orange=(0.90, 0.28, 0.02), yellow=(0.88, 0
 MASSES = {"orange bin": 0.35, "orange shoe box": 0.30, "yellow basket": 0.25, "white box": 0.30, "Rubik's cube": 0.10,
           "wooden block": 0.12, "red tea box": 0.08, "teal tea box": 0.08, "white coffee box": 0.20, "red can": 0.35,
           "white can": 0.35, "brown can": 0.35, "sauce jar": 0.25, "blue pen cup": 0.12, "yellow bottle": 0.20}
+
+
+def _part_things():
+    """Things built from boxes, given as (center, size, color) in a frame on the table under the thing, x away from the robot.
+
+    extra: parts: the boxes that move or are picked up. center: the middle of its own box (size), which for a container is
+    where things go in. Optional: opening: the hole of a holder (x, y). joint: slide (it comes out along -x) or turn (about
+    the vertical), with the range in m or rad and the force (N or Nm) that friction takes. shell: the boxes that stand still
+    around a jointed part, and shell_size. handle: center and size of what the fingers hold."""
+    wood, pale, steel, dark = (0.42, 0.26, 0.13), (0.72, 0.58, 0.40), (0.55, 0.56, 0.58), (0.10, 0.22, 0.30)
+
+    def box(x, y, z0, dx, dy, h, wall, floor, color):  # open at the top
+        return [((x, y, z0 + floor / 2), (dx, dy, floor), color),
+                *(((x + s * (dx - wall) / 2, y, z0 + h / 2), (wall, dy, h), color) for s in (-1, 1)),
+                *(((x, y + s * (dy - wall) / 2, z0 + h / 2), (dx - 2 * wall, wall, h), color) for s in (-1, 1))]
+    # drawer: 14 x 16 cm inside a 16 x 20 cm cabinet, low enough for a hand from above to hold the upright handle
+    tray = box(-0.008, 0, 0.0055, 0.14, 0.17, 0.047, 0.006, 0.005, pale)
+    grip = [((-0.103, 0, 0.045), (0.050, 0.014, 0.014), steel), ((-0.134, 0, 0.0575), (0.020, 0.034, 0.055), steel)]
+    shell = [((0, 0, 0.061), (0.16, 0.20, 0.008), wood), ((0, 0, 0.0015), (0.16, 0.20, 0.003), wood), ((0.077, 0, 0.0305), (0.006, 0.20, 0.053), wood),
+             *(((0, s * 0.095, 0.0305), (0.16, 0.010, 0.053), wood) for s in (-1, 1))]
+    # knob: an upright bar on a spindle, over a square base with a white mark at zero. Its own box is the bar and the spindle, down to the table
+    bar = [((0, 0, 0.0345), (0.014, 0.014, 0.021), steel), ((0, 0, 0.0725), (0.056, 0.018, 0.055), COLORS["orange"]), ((-0.024, 0, 0.1005), (0.008, 0.018, 0.001), COLORS["white"])]
+    base = [((0, 0, 0.011), (0.10, 0.10, 0.022), dark), ((-0.042, 0, 0.0223), (0.014, 0.005, 0.0006), COLORS["white"])]
+    rim, hole = 0.09, 0.036
+    side = (rim - hole) / 2
+    block = [((0, 0, 0.0025), (rim, rim, 0.005), dark), *(((s * (hole + side) / 2, 0, 0.0245), (side, rim, 0.039), dark) for s in (-1, 1)),
+             *(((0, s * (hole + side) / 2, 0.0245), (hole, side, 0.039), dark) for s in (-1, 1))]
+    return [
+        ObjectSpec("drawer", "drawer", kind="container", shape="parts", size=(0.14, 0.17, 0.047), mass=0.4, friction=0.4, roughness=0.55,
+                   extra=dict(parts=tray + grip, center=(-0.008, 0, 0.029), shell=shell, shell_size=(0.16, 0.20, 0.065), handle=((-0.134, 0, 0.0575), (0.020, 0.034, 0.055)),
+                              joint=dict(kind="slide", low=0.0, high=0.12, friction=3.0))),
+        ObjectSpec("knob", "knob", kind="prop", shape="parts", size=(0.056, 0.018, 0.100), mass=0.08,
+                   extra=dict(parts=bar, center=(0, 0, 0.050), shell=base, shell_size=(0.10, 0.10, 0.022), handle=((0, 0, 0.0725), (0.056, 0.018, 0.055)),
+                              joint=dict(kind="turn", low=-2.6, high=2.6, friction=0.05))),
+        ObjectSpec("holder", "holder", kind="container", shape="parts", size=(rim, rim, 0.044), mass=0.6, friction=0.4, extra=dict(parts=block, center=(0, 0, 0.022), opening=(hole, hole))),
+        ObjectSpec("mixing_bowl", "mixing bowl", kind="container", shape="parts", size=(0.16, 0.16, 0.05), mass=0.5,
+                   extra=dict(parts=box(0, 0, 0, 0.16, 0.16, 0.05, 0.006, 0.006, (0.80, 0.80, 0.78)), center=(0, 0, 0.025))),
+        ObjectSpec("wooden_peg", "wooden peg", shape="cylinder", size=(0.030, 0.030, 0.105), mass=0.07, color=pale, roughness=0.6),
+        ObjectSpec("standing_block", "standing block", size=(0.032, 0.05, 0.12), mass=0.12, color=COLORS["purple"]),
+        *(ObjectSpec(f"small_{c}_block", f"small {c} block", size=(0.024,) * 3, mass=0.012, color=COLORS[c]) for c in ("red", "blue", "green"))]
 
 
 def _builtin():
@@ -74,6 +114,7 @@ def _builtin():
         ObjectSpec("cover", "cover", kind="prop", shape="cover", size=(0.09, 0.09, 0.075), mass=0.10,
                    color=(0.30, 0.31, 0.34), roughness=0.5),
     ]
+    out += _part_things()
     for kind, items in (("container", CONTAINERS), ("object", BOXY), ("object", ROUND)):
         for model, variant, name in items:
             if model != "cube":

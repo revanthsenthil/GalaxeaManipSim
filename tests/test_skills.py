@@ -149,3 +149,101 @@ def test_long_memory_tasks_keep_the_questions(env):
         taps = lambda t: [s for s in t["steps"] if "repeat" in s]  # noqa: E731
         assert a["facts"] == b["facts"] and taps(a) == taps(b) and len(b["steps"]) >= len(a["steps"]) + 3
         assert b["steps"][-1] == {"put_back": a["facts"]["moved"]}
+
+
+# ---- jointed things and the skills that use them ----
+@pytest.fixture(scope="module")
+def drawer_env():
+    objects = [dict(id="drawer", x=0.59, y=0.0, at=0.05), dict(id="knob", x=0.46, y=-0.20), dict(id="red_cube", x=0.44, y=0.22)]
+    return LabEnv(dict(name="jointed", robot="franka", objects=objects), quality="fast", robot="franka")
+
+
+def shove(env, item, force, seconds=0.5):
+    for _ in range(int(seconds * env.physics.physics_hz)):
+        env._body(item).add_force_at_point(force, item["actor"].get_pose().p)
+        env.advance(1 / env.physics.physics_hz)
+
+
+def test_a_drawer_only_slides_and_a_knob_only_turns(drawer_env):
+    env = drawer_env
+    env.reset()
+    drawer, knob = env.find("drawer"), env.find("knob")
+    env.advance(1)
+    assert env.joint_at(drawer) == pytest.approx(0.05, abs=1e-3)  # friction holds it
+    shove(env, drawer, [-1.5, 0, 0])
+    assert env.joint_at(drawer) == pytest.approx(0.05, abs=2e-3)  # less than its 3 N of friction
+    shove(env, drawer, [-10, 30, 30])
+    rel = drawer["anchor"].inv() * drawer["actor"].get_pose()
+    assert env.joint_at(drawer) == pytest.approx(0.12, abs=3e-3) and np.abs(rel.p[1:]).max() < 2e-3 and abs(rel.q[0]) > 0.9999  # its end stop
+    shove(env, knob, [5, 5, 5])
+    rel = knob["anchor"].inv() * knob["actor"].get_pose()
+    assert np.abs(rel.p).max() < 2e-3 and rel.to_transformation_matrix()[2, 2] > 0.999
+
+
+def test_joints_survive_restore_move_hide_and_remove(drawer_env):
+    env = drawer_env
+    env.reset()
+    n = len(env._scene.entities)
+    shove(env, env.find("drawer"), [-10, 0, 0])
+    env.advance(0.3)
+    info, obs, at = env._get_reset_info(), env._get_obs(), env.joint_at(env.find("drawer"))
+    env.reset()
+    assert env.joint_at(env.find("drawer")) == pytest.approx(0.05, abs=1e-3) and len(env._scene.entities) == n
+    env.restore(info, obs["object_dict"], obs["sim_state"], obs["upper_body_action_dict"])
+    env.advance(0.5)
+    assert env.joint_at(env.find("drawer")) == pytest.approx(at, abs=2e-3)
+    env.hide_object("drawer")
+    env.advance(0.2)
+    assert env.is_hidden(env.find("drawer")) and env.is_hidden(env.find("drawer")["shell"])
+    env.move_object("drawer", 0.57, 0.03)
+    env.advance(0.3)
+    assert env.joint_at(env.find("drawer")) == pytest.approx(at, abs=2e-3) and env.find("drawer")["shell"]["actor"].get_pose().p[1] == pytest.approx(0.03, abs=1e-4)
+    env.remove_object("drawer")
+    assert len(env._scene.entities) == n - 2
+
+
+@pytest.mark.parametrize("steps,problem", [
+    ([{"open_drawer": "red cube"}], "needs a drawer"), ([{"turn_knob": ["drawer", 30]}], "needs a knob"), ([{"pick": "drawer"}], "not something to pick up"),
+    ([{"insert_in": ["red cube", "drawer"]}], "with a hole"), ([{"pull": ["drawer", 0.05]}], "needs: held drawer handle"), ([{"put_in_drawer": ["red cube", "red cube"]}], "on itself")])
+def test_wrong_uses_of_jointed_things_are_refused(drawer_env, steps, problem):
+    with pytest.raises(PlanError, match=problem):
+        check(drawer_env, steps)
+
+
+def test_closed_drawer_takes_nothing_and_says_so(drawer_env):
+    ep = run(drawer_env, [{"close_drawer": "drawer"}, {"put": ["red cube", "drawer"]}], attempts=2)
+    assert ep.result["steps_done"] == 1 and "is not open" in ep.result["reason"], ep.result
+
+
+def test_put_in_drawer_and_turn_knob(drawer_env):
+    ep = run(drawer_env, [{"put_in_drawer": ["red cube", "drawer"]}, {"turn_knob": ["knob", -40]}, "home"])
+    env = drawer_env
+    assert ep.result["success"], ep.result
+    assert env.joint_at(env.find("drawer")) < 0.01 and np.rad2deg(env.joint_at(env.find("knob"))) == pytest.approx(-40, abs=10)
+    assert env.goal_met(dict(object="red_cube", dest="drawer", slot=None))
+    assert {"pull", "twist"} <= {e["skill"] for e in ep.log if "skill" in e and e["met"]}
+
+
+def test_small_skills_that_work_something_loose():
+    from galaxea_sim.lab.drills import DRILLS, SCENES
+    env = LabEnv(dict(name="loose", robot="franka", objects=SCENES["holder"] + [dict(id="standing_block", x=0.46, y=-0.24)]), quality="fast", robot="franka")
+    ep = run(env, [*DRILLS["insert_in"], {"tip_over": "standing block"}])
+    assert ep.result["success"], ep.result
+    peg, holder, block = (env._box_frame(env.find(n)) for n in ("wooden peg", "holder", "standing block"))
+    assert np.abs(peg.p[:2] - holder.p[:2]).max() < 0.01 and peg.p[2] < holder.p[2] + 0.05  # down in the hole, not on the rim
+    assert block.to_transformation_matrix()[2, 2] < 0.5
+    env.move_object("wooden peg", 0.40, 0.0)
+    env._set_velocity(env.find("wooden peg"), np.zeros(6))
+    assert not env.goal_met(dict(object="wooden_peg", dest="holder", slot=None), held=set())
+
+
+def test_a_check_sees_a_motion_that_was_not_done(drawer_env):
+    """Standing still is not opening, and a drawer pulled 3 cm is not open."""
+    env = drawer_env
+    env.reset()
+    ep = PlanEpisode(env, 1, [{"open_drawer": "drawer"}])
+    handle = env.find("drawer")["handle"]
+    ok = library.SKILLS["open_drawer"].ok
+    assert not ok(ep, ep._now(), handle)  # it starts 5 cm open
+    env.find("drawer")["actor"].set_pose(env.find("drawer")["anchor"] * env._joint_pose(env.find("drawer"), 0.09))
+    assert ok(ep, ep._now(), handle)

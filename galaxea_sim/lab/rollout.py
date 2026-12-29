@@ -1,6 +1,7 @@
 """Batches of rollouts, each saved in its own folder under runs/."""
 import csv
 import json
+import subprocess
 import time
 import traceback
 from datetime import datetime
@@ -13,6 +14,15 @@ from .catalog import slug
 from .episode import Episode
 
 RUNS_DIR = Path("runs")
+
+
+def graphics_memory_free():
+    """Free graphics memory in MiB on the card with the least, or None if it can't be read."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10).stdout
+        return min(int(v) for v in out.split())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 
 def new_run_dir(label, root=RUNS_DIR):
@@ -75,7 +85,12 @@ def run_batch(env, policy_factory, instruction, episodes=10, first_seed=1, video
                                    reason=f"error: {type(e).__name__}: {e}", error=str(e)), False
         row = dict(episode=i, seed=seed, **result, seconds=round(time.time() - t1, 1))
         _dump(folder / "result.json", dict(row, log=ep.log if ep else []))
-        if (folder / "episode.h5").exists() and (video == "all" or (video == "failures" and not row["success"])):
+        film = (folder / "episode.h5").exists() and (video == "all" or (video == "failures" and not row["success"]))
+        if film and env.quality != "fast" and (free := graphics_memory_free()) is not None and free < 1500:
+            # the ray tracer does not fail when the card is full, it waits forever
+            say(f"no video of episode {i}: only {free} MiB of graphics memory is free. Make it later with: lab replay {folder / 'episode.h5'}")
+            film = False
+        if film:
             demos.render_video(env, demos.load_demo(folder / "episode.h5"), folder / "video.mp4", every=2,
                                note=f"seed {seed}: {'success' if row['success'] else row['reason']}")
         if stopped:
