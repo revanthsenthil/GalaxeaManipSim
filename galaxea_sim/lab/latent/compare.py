@@ -1,7 +1,8 @@
 """The web page: which latent representation to go for. Reads variants.jsonl and the vectors variants.py --save left.
+Run methods.py with the same --out for the figures 1 to 9 of the page (methods.json).
 
-  python compare.py runs/latent --main dinosiglip@shared+hands --out runs/latent/page
-  cd runs/latent/page && python -m http.server 8080 --bind 127.0.0.1
+  python compare.py runs/latent-fresh --main objects+touch --inputs runs/latent-fresh/inputs.jsonl --out runs/latent-page
+  cd runs/latent-page && python -m http.server 8080 --bind 127.0.0.1
 
 Every map and reader is fitted on training episodes; the page shows test episodes of tasks that every robot did.
 """
@@ -51,13 +52,15 @@ def results(path):
                 row[name] = {q: round(float(np.mean([r[key][q] for r in part])), 3) for q in SCORES if q in part[0][key]}
                 row[name]["runs"], row[name]["usual"] = len(part), {q: round(float(np.mean([r["usual"][q] for r in part])), 3) for q in part[0]["usual"]}
         if left:
-            row["new"]["range"] = {q: spread([r["scores"][q] for r in left], [r["without"] for r in left]) for q in ("start", "taps", "skill")}
+            row["new"]["range"] = {q: spread([r["scores"][q] for r in left], [r["without"] for r in left]) for q in ("start", "taps", "taps_blue", "skill")}
         if seen:
             far = [r for r in seen if "long" in r]
             if far:
                 row["long"] = {q: round(float(np.mean([r["long"][q] for r in far])), 3) for q in ("start", "taps", "skill")}
                 row["long"]["usual"] = {q: round(float(np.mean([r["long_usual"][q] for r in far])), 3) for q in ("start", "taps", "skill")}
         row["each"] = {k: {q: round(float(np.mean([r["scores"][q] for r in rs if r["without"] == k])), 3) for q in ("start", "taps", "skill")} for k in sorted({r["without"] for r in rs if r["without"]})}
+        if any(r.get("clue") for r in rs):                    # made on recordings in which small shifts tell the answers: see tasks.py
+            row["clue"] = True
         table.append(row)
     return table
 

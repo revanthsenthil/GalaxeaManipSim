@@ -1,14 +1,18 @@
 """Random tasks whose past cannot be read off the current picture: how often each cube was tapped, and where a cube that is now
-on the mat came from. Four home places and two cubes, so an empty place does not give it away."""
+on the mat came from. Four home places and two cubes, so an empty place does not give it away.
+
+Recordings made before 2026-12-28 used an older random stream, remember(seed, robot, old=True). It was the same stream from which env.py draws
+the small shifts of the objects, so the shifts told the answers: the mat's shift to the side gives the taps on the red cube every time. Never
+train or test on old and new recordings together: the same seed is another task. scramble.py takes the clue out of old recordings."""
 import numpy as np
 
 HOMES = {"far left": 0.27, "left": 0.09, "right": -0.09, "far right": -0.27}
 BESIDE = {"far left": 0.32, "left": 0.21, "right": -0.21, "far right": -0.32}  # R1 Pro: no hand reaches the mat and a place in front of it
 
 
-def remember(seed, robot):
-    """A task in the form of the files in lab/tasks. The same seed gives the same task on every robot."""
-    rng = np.random.default_rng(seed)
+def remember(seed, robot, old=False):
+    """A task in the form of the files in lab/tasks. The same seed gives the same task on every robot. old: as recorded before 2026-12-28."""
+    rng = np.random.default_rng(seed if old else [seed, 1])  # the scene itself draws from default_rng(seed)
     a, b = rng.choice(len(HOMES), 2, replace=False)
     at = dict(zip(("red cube", "blue cube"), (list(HOMES)[a], list(HOMES)[b])))
     taps = {c: int(rng.integers(0, 4)) for c in at}
@@ -26,9 +30,9 @@ def remember(seed, robot):
 LONG = 1000  # seeds from here on are long tasks
 
 
-def remember_long(seed, robot):
+def remember_long(seed, robot, old=False):
     """The same questions, with other skills in between: other things happen to both cubes before, and while one is away."""
-    rng, task = np.random.default_rng(seed), remember(seed, robot)
+    rng, task = np.random.default_rng(seed if old else [seed, 2]), remember(seed, robot, old)
     moved = task["facts"]["moved"]
     other = next(c for c in task["facts"]["taps"] if c != moved)
 
