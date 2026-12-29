@@ -5,12 +5,22 @@ What is on this branch (`xmem/sim-v2`), and how to see it running.
 ## Get it
 
 ```bash
-git clone -b xmem/sim-v2 https://github.com/kalieching/GalaxeaManipSim.git
+git clone -b xmem/sim-v2 https://github.com/revanthsenthil/GalaxeaManipSim.git
 bash GalaxeaManipSim/xmem/setup.sh && cd GalaxeaManipSim
 source .venv/bin/activate
 python -m galaxea_sim.lab robots --build                       # once: gets and builds the added robots (about 120 MB, not in git)
 python -m galaxea_sim.lab studio --scene xmem_kit              # then open http://localhost:8000
 ```
+
+This repository is a fork of [kalieching/GalaxeaManipSim](https://github.com/kalieching/GalaxeaManipSim):
+
+| branch | what it holds |
+|---|---|
+| `main` | Kalie's `main` |
+| `kalieching/cube-bowl` | an exact copy of Kalie's `xmem/cube-bowl` at `b76c005`; nothing is added here |
+| `xmem/sim-v2` | the lab, built on top of that copy |
+
+Everything added since: `git diff kalieching/cube-bowl xmem/sim-v2` (in a fresh clone, put `origin/` before both names).
 
 `setup.sh` also downloads the G0.5 weights (12 GB). Accept their license first, see step 1 of [README.md](README.md).
 
