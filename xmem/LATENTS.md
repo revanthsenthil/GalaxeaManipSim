@@ -4,7 +4,7 @@ One page for any robot, task and skill: the video next to the path of the model'
 read out of the vector at each moment. Code: `galaxea_sim/lab/latent/`.
 
 ```bash
-# 1. Record (lab environment). Either finished runs of any task made of skills ...
+# 1. Record (simulator environment). Either finished runs of any task made of skills ...
 python -m galaxea_sim.lab rollout --task swap_and_back --robot ur5 --episodes 5 --out runs/mine
 python -m galaxea_sim.lab.latent.record --runs runs/mine --out runs/latent-mine
 #    ... or random memory tasks, for training and testing
@@ -12,12 +12,12 @@ python -m galaxea_sim.lab.latent.record --robot yam --seeds 0 50 --out runs/late
 
 # 2. Hidden vectors (an environment with torch and torchvision, such as GalaxeaVLA's)
 python galaxea_sim/lab/latent/encode.py resnet18 runs/latent
-cd galaxea_sim/lab/latent && python memory.py <lab>/runs/latent --save                   # trains the memory layers
-python memory.py <lab>/runs/latent-mine --apply <lab>/runs/latent                         # runs them on your own episodes
+cd galaxea_sim/lab/latent && python memory.py <this repo>/runs/latent --save                   # trains the memory layers
+python memory.py <this repo>/runs/latent-mine --apply <this repo>/runs/latent                         # runs them on your own episodes
 
 # 3. The page
-python view.py <lab>/runs/latent --show <lab>/runs/latent-mine --out <lab>/runs/latent-page
-cd <lab>/runs/latent-page && python -m http.server 8080 --bind 127.0.0.1                  # open http://localhost:8080
+python view.py <this repo>/runs/latent --show <this repo>/runs/latent-mine --out <this repo>/runs/latent-page
+cd <this repo>/runs/latent-page && python -m http.server 8080 --bind 127.0.0.1                  # open http://localhost:8080
 ```
 
 **Any model can be added.** Write one array per episode, `latent_<name>.npy`, a row per sample, next to its `facts.json`. The page

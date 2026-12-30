@@ -5,7 +5,7 @@ after the language layers: the mean over all tokens of the last layer, and of th
 G0.5 has room for six pictures of history per camera, but its server fills all six with the current one, and so does this.
 What it holds about the past can then only come from the current pictures.
 
-    cd GalaxeaVLA; G05_EPISODES="runs/latent/yam" PYTHONPATH=src:scripts .venv/bin/python <lab>/xmem/g05_latents.py \
+    cd GalaxeaVLA; G05_EPISODES="runs/latent/yam" PYTHONPATH=src:scripts .venv/bin/python <this repo>/xmem/g05_latents.py \
         --ckpt_path checkpoints/g05-base/checkpoints/model_state_dict.pt eval_embodiment=bimanual_yam model.model_arch.attn_implementation=sdpa \
         model.model_arch.discrete_action=false model.model_arch.continuous_action=true model.model_arch.predict_cot=false
 """

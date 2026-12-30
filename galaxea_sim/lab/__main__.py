@@ -1,4 +1,4 @@
-"""Command line for the lab: python -m galaxea_sim.lab <command> --help"""
+"""Command line for the X-Mem simulator: python -m galaxea_sim.lab <command> --help"""
 import argparse
 import json
 import sys
@@ -8,11 +8,11 @@ from .robots import SPECS
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="python -m galaxea_sim.lab", description="Lab simulator for robots that G0.5 knows")
+    ap = argparse.ArgumentParser(prog="python -m galaxea_sim.lab", description="The X-Mem simulator, for robots that G0.5 knows")
     sub = ap.add_subparsers(dest="cmd", required=True)
     quality = dict(choices=("fast", "high", "film"), default="high", help="fast: rasterized. high: ray traced. film: ray traced for final videos")
 
-    p = sub.add_parser("studio", help="open the lab in a browser")
+    p = sub.add_parser("studio", help="open the simulator in a browser")
     p.add_argument("--scene", default="xmem_kit")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--quality", **quality)

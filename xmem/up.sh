@@ -3,7 +3,7 @@
 #
 # Usage: bash GalaxeaManipSim/xmem/up.sh [--robot NAME] [--real | --server-only] [--gpu N]
 #                                        [--port 8765] [--web-port 8000] [--max-steps 1200]
-#   --robot      embodiment for both the server and the sim: r1lite (default) or r1pro. For the lab only, with --server-only:
+#   --robot      embodiment for both the server and the sim: r1lite (default) or r1pro. For the X-Mem simulator only, with --server-only:
 #                franka, yam, widowx, ur5, galbot, agibot, tienkung
 #   --real       start only the policy server and print how to connect a real robot to it
 #   --server-only  start only the policy server (e.g. for xmem/collect_kitting.py)

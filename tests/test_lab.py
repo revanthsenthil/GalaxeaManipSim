@@ -1,4 +1,4 @@
-"""Tests for the lab. Needs an NVIDIA GPU: python -m pytest tests/test_lab.py (about a minute)."""
+"""Tests for the X-Mem simulator. Needs an NVIDIA GPU: python -m pytest tests/test_lab.py (about a minute)."""
 import json
 
 import h5py

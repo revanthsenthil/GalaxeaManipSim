@@ -1,4 +1,4 @@
-"""Record scripted demos of a lab scene with camera images, for training G0.5. Step 1 of 2: xmem/demos_to_lerobot.py is next.
+"""Record scripted demos of an X-Mem simulator scene with camera images, for training G0.5. Step 1 of 2: xmem/demos_to_lerobot.py is next.
 
 Usage: python xmem/record_demos.py --scene cube_bowl --robot yam --seeds 1001-1005 --out datasets/yam_demos
 Writes one <scene>_<seed>.npz per successful demo. Row t holds what the robot sees and the command it is given then, 15 a second:

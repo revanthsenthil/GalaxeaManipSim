@@ -1,6 +1,6 @@
-# The lab: a better simulator for X-Mem tasks
+# The X-Mem simulator
 
-`galaxea_sim/lab` is a second environment next to `KittingEnv`. It uses the same planner and G0.5 link, on SAPIEN 3.0.3,
+The code is in `galaxea_sim/lab`. It is a second environment next to `KittingEnv`. It uses the same planner and G0.5 link, on SAPIEN 3.0.3,
 and adds seven robots to the R1 Lite and R1 Pro.
 
 ![The same kitting layout, before on top and after below](lab_before_after.webp)
@@ -10,7 +10,7 @@ and adds seven robots to the R1 Lite and R1 Pro.
 ## Set up
 
 Follow step 1 of [README.md](README.md), with this branch (`xmem/sim-v2`) in the clone command. `setup.sh` installs what
-the lab needs too. To run the tests, also `uv pip install pytest`. If you already have a `.venv` from the older branch,
+the simulator needs too. To run the tests, also `uv pip install pytest`. If you already have a `.venv` from the older branch,
 run `setup.sh` again: SAPIEN goes from 3.0.0b1 to 3.0.3.
 
 Ray tracing needs an NVIDIA RTX GPU.
@@ -95,7 +95,7 @@ makes them. Leave them out and the body holds still.
 - `tienkung`: the maker's file ends at the wrist, so it has a Robotiq gripper on a short adapter. Its feet are held to the
   floor: it cannot step or fall. Three right-arm joints turn the other way in G0.5's data (`policy_sign`).
 - Wheeled bases slide on rails. Wheels do not roll on the floor.
-- Every gripper is driven as two parallel fingers with the lab's 40 N limit. The linkage bars only follow along.
+- Every gripper is driven as two parallel fingers with the simulator's 40 N limit. The linkage bars only follow along.
 - An arm does not collide with its own body in the physics. The planner does avoid it.
 
 **G0.5.** `franka` runs on the published `g05-droid` weights. With no extra training it put the red cube in
@@ -115,8 +115,8 @@ basket can be anywhere in reach, it is 3 of 30 (`runs/g05_yam_wide`, seeds 1-30;
 - Standing still: G0.5 often plans no motion from the start pose. The server draws up to 16 plans and takes the first that
   moves (`G05_PLANS`, 1 for the other robots). This is a workaround, not how G0.5 is meant to be run.
 - Grip: in the YAM data the gripper command is the measured opening, so holding is commanded with almost no force, and the
-  cube slipped out. While both fingers touch an object, the lab closes 8 mm per finger further (`squeeze`).
-- Speed: the data is 30 Hz and the lab 15 Hz, so each step plays two of G0.5's actions.
+  cube slipped out. While both fingers touch an object, the simulator closes 8 mm per finger further (`squeeze`).
+- Speed: the data is 30 Hz and the simulator 15 Hz, so each step plays two of G0.5's actions.
 - Start pose and cameras are matched by eye to public recordings of YAM pairs.
 
 The other five can be connected to G0.5 too, but it does not do the task on any of them. All use `g05-base`: Galaxea lists
@@ -151,7 +151,7 @@ TienKung's repository states no license, so do not pass its files on.
 
 ## What changed in the physics
 
-| | KittingEnv | Lab |
+| | KittingEnv | X-Mem simulator |
 |---|---|---|
 | Control rate (meant to be 15 Hz) | 16.7 Hz | 15 Hz |
 | Physics rate | 100 Hz | 480 Hz |

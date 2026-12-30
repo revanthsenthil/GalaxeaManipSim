@@ -6,7 +6,7 @@ import numpy as np
 
 try:
     import torch  # noqa: F401
-except ImportError:  # the lab environment has no torch
+except ImportError:  # the simulator environment has no torch
     import pytest
     pytest.skip("needs torch", allow_module_level=True)
 

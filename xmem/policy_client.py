@@ -63,7 +63,7 @@ def rgb(camera):
 class HandPose:
     """The WidowX's hand pose the way the Bridge data gives it: the point between the fingertips from the robot's base, with a hand
     that points straight down as zero rotation. x, y, z, then the rotation as a quaternion x, y, z, w."""
-    TIP = 0.065  # m from the lab's hand frame to that point, along the fingers
+    TIP = 0.065  # m from the simulator's hand frame to that point, along the fingers
     DOWN = np.array([[0.0, 0, 1], [0, 1, 0], [-1, 0, 0]])
 
     def __init__(self, env):

@@ -18,7 +18,7 @@ This repository is a fork of [kalieching/GalaxeaManipSim](https://github.com/kal
 |---|---|
 | `main` | Kalie's `main` |
 | `kalieching/cube-bowl` | an exact copy of Kalie's `xmem/cube-bowl` at `b76c005`; nothing is added here |
-| `xmem/sim-v2` | the lab, built on top of that copy |
+| `xmem/sim-v2` | the X-Mem simulator, built on top of that copy |
 
 Everything added since: `git diff kalieching/cube-bowl xmem/sim-v2` (in a fresh clone, put `origin/` before both names).
 
@@ -38,7 +38,7 @@ python -m galaxea_sim.lab.drills --robot franka --only open_drawer turn_knob    
 
 | | code | guide |
 |---|---|---|
-| Simulator: scenes, objects, demos, rollouts, nine robots | `galaxea_sim/lab/` | [LAB.md](LAB.md) |
+| Simulator: scenes, objects, demos, rollouts, nine robots | `galaxea_sim/lab/` | [SIMULATOR.md](SIMULATOR.md) |
 | Skills, chains, and which method works best | `library.py`, `drills.py`, `compose.py`, `compose_fit.py` | [SKILLS.md](SKILLS.md) |
 | Real YAM and R1 Lite recordings in simulation, policy test | `real2sim/` | [REAL2SIM.md](REAL2SIM.md) |
 | What a memory holds, and ways to look at it | `latent/` | [LATENTS.md](LATENTS.md) |
