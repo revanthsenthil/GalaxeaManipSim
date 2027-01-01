@@ -140,7 +140,7 @@ averaged over eight robots (R1 Pro is trained on and tested, but not averaged: i
 
 Measured on `runs/latent-fresh`, without the clue. "taps" is the mean of red and blue.
 
-- **Go for `objects+touch` with the GRU.** The first four are too close to rank. The input matters more: the same GRU, one run each, gets 86% with
+- **Go for `objects+touch` with the GRU.** A fairer comparison (next section) replaces this ranking. The input decides whether anything carries over: the same GRU, one run each, gets 86% with
   true positions, 72% with object positions only, 55% with raw hand positions, and on the old recordings 42% with DINOv2+SigLIP and 40% with ResNet-18.
 - **It fails on two robots.** Galbot 63% and TienKung 54% (GRU), and true positions help little (69% and 47%, one run). Without `touch` they get 79% and 64% (one run).
   Their idle hands hover near the cubes, which is the likely reason, not a proven one. The input was not changed after seeing this.
@@ -149,6 +149,33 @@ Measured on `runs/latent-fresh`, without the clue. "taps" is the mean of red and
 - **π0.5, Qwen3-VL and SmolVLA cannot be ranked yet.** They were run on 50 tasks only, and with 50 tasks `objects+touch` does not learn to
   remember either (45%, old recordings). A reader does tell the robot from their features 100% of the time.
 - The input was designed while looking at Franka, UR5, WidowX and YAM. R1 Lite, AgiBot, Galbot and TienKung had no part in that.
+
+## Thirteen memories under a fairer test (2027-01-01)
+
+The table above uses one split, one learning rate, and also counts moments when the cube is back in place and its start can be seen. The new test
+has five splits (every task is tested once), six learning rates picked by validation loss, the same number of weights for every design, three
+random starts, and counts only moments while the cube lies on the mat. Same recordings, same input. Robots left out of training, mean of eight:
+
+| memory | where it started | taps | start, after a 60 s wait | after 180 s | longer tasks |
+|---|---|---|---|---|---|
+| **GRU** | 92.8% | 91.0% | 88.2% | 74.2% | 93.6% |
+| LSTM | 91.3% | 89.7% | 69.9% | 42.9% | 90.3% |
+| GRU + 8 keyframes | 91.2% | 91.9% | 81.9% | 60.1% | 87.7% |
+| Mamba-style | 91.0% | 87.4% | 82.5% | 65.7% | 88.2% |
+| Transformer | 85.0% | 84.0% | 67.4% | 30.3% | 86.1% |
+| fast weights | 82.9% | 71.6% | 57.9% | 45.7% | 81.5% |
+| attention | 82.3% | 67.5% | 71.8% | 38.3% | 78.0% |
+| last 16 s | 79.7% | 25.5% | 24.8% | 24.8% | 64.0% |
+| LRU | 75.8% | 85.6% | 24.1% | 23.4% | 58.6% |
+| 8 keyframes | 74.9% | 44.2% | 74.7% | 74.8% | 71.9% |
+| no gates | 57.2% | 60.7% | 55.4% | 55.4% | 56.4% |
+| last 2.7 s | 25.8% | 23.9% | 25.8% | 25.8% | 26.4% |
+| no memory | 27.3% | 25.5% | 27.3% | 27.3% | 29.0% |
+
+- The GRU is among the best. GRU + keyframes and Mamba are as good within 5 points without a wait. After 60 s the GRU is clearly ahead of all.
+- Three of the six learning rates were added after the first results. With the planned three: Mamba 91.3%, LSTM 90.5%, GRU + keyframes 89.7%, GRU 89.4%.
+- Waits replay five recorded samples back and forth, and no memory was trained with them here. More studies are running.
+- The code for this test is not in this repository yet.
 
 ## Limits
 
