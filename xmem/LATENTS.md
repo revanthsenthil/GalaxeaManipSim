@@ -154,26 +154,28 @@ Measured on `runs/latent-fresh`, without the clue. "taps" is the mean of red and
 
 The table above uses one split, one learning rate, and also counts moments when the cube is back in place and its start can be seen. The new test
 has five splits (every task is tested once), six learning rates picked by validation loss, the same number of weights for every design, three
-random starts, and counts only moments while the cube lies on the mat. Same recordings, same input. Robots left out of training, mean of eight:
+random starts, and counts only moments while the cube lies on the mat. Same recordings, same input. Robots left out of training, mean of eight (longer tasks: five, without Galbot, TienKung and AgiBot):
 
 | memory | where it started | taps | start, after a 60 s wait | after 180 s | longer tasks |
 |---|---|---|---|---|---|
-| **GRU** | 92.8% | 91.0% | 88.2% | 74.2% | 93.6% |
-| LSTM | 91.3% | 89.7% | 69.9% | 42.9% | 90.3% |
-| GRU + 8 keyframes | 91.2% | 91.9% | 81.9% | 60.1% | 87.7% |
-| Mamba-style | 91.0% | 87.4% | 82.5% | 65.7% | 88.2% |
-| Transformer | 85.0% | 84.0% | 67.4% | 30.3% | 86.1% |
-| fast weights | 82.9% | 71.6% | 57.9% | 45.7% | 81.5% |
-| attention | 82.3% | 67.5% | 71.8% | 38.3% | 78.0% |
-| last 16 s | 79.7% | 25.5% | 24.8% | 24.8% | 64.0% |
-| LRU | 75.8% | 85.6% | 24.1% | 23.4% | 58.6% |
-| 8 keyframes | 74.9% | 44.2% | 74.7% | 74.8% | 71.9% |
-| no gates | 57.2% | 60.7% | 55.4% | 55.4% | 56.4% |
-| last 2.7 s | 25.8% | 23.9% | 25.8% | 25.8% | 26.4% |
-| no memory | 27.3% | 25.5% | 27.3% | 27.3% | 29.0% |
+| **GRU** | 92.8% | 91.0% | 88.2% | 74.2% | 94.4% |
+| LSTM | 91.3% | 89.7% | 69.9% | 42.9% | 89.9% |
+| GRU + 8 keyframes | 91.2% | 91.9% | 81.9% | 60.1% | 88.2% |
+| Mamba-style | 91.0% | 87.4% | 82.5% | 65.7% | 88.3% |
+| Transformer | 85.0% | 84.0% | 67.4% | 30.3% | 90.0% |
+| fast weights | 82.9% | 71.6% | 57.9% | 45.7% | 79.6% |
+| attention | 82.3% | 67.5% | 71.8% | 38.3% | 80.1% |
+| last 16 s | 79.7% | 25.5% | 24.8% | 24.8% | 61.3% |
+| LRU | 75.8% | 85.6% | 24.1% | 23.4% | 63.8% |
+| 8 keyframes | 74.9% | 44.2% | 74.7% | 74.8% | 69.4% |
+| no gates | 57.2% | 60.7% | 55.4% | 55.4% | 51.4% |
+| last 2.7 s | 25.8% | 23.9% | 25.8% | 25.8% | 26.3% |
+| no memory | 27.3% | 25.5% | 27.3% | 27.3% | 26.5% |
 
 - The GRU is among the best. GRU + keyframes and Mamba are as good within 5 points without a wait. After 60 s the GRU is clearly ahead of all.
-- Three of the six learning rates were added after the first results. With the planned three: Mamba 91.3%, LSTM 90.5%, GRU + keyframes 89.7%, GRU 89.4%.
+- Three of the six learning rates were added after the first results. With the planned three: Mamba 91.3%, LSTM 90.5%, GRU + keyframes 89.7%, GRU 89.4% (one start).
+  After a 60 s wait, Mamba then leads with 84.8% against 67.3% for the GRU, so the GRU's lead after waits depends on the added rates.
+- The scored moments end about 12 s after the cube is picked up, so without a wait this is a short test.
 - Waits replay five recorded samples back and forth, and no memory was trained with them here. More studies are running.
 - The code for this test is not in this repository yet.
 
